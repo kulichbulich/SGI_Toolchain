@@ -35,9 +35,9 @@ package:
 
 # chmod: an old staged sysroot may contain read-only directories.
 clean:
-	-chmod -R u+w $(WORK)/pkg 2>/dev/null
+	if test -d $(WORK)/pkg; then chmod -R u+w $(WORK)/pkg; fi
 	rm -rf $(WORK)/src $(WORK)/build $(WORK)/stamps $(WORK)/pkg $(WORK)/check $(WORK)/check-package
 
 distclean:
-	-chmod -R u+w $(WORK) 2>/dev/null
+	if test -d $(WORK); then chmod -R u+w $(WORK); fi
 	rm -rf $(WORK)
