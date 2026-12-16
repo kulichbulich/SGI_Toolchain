@@ -1,0 +1,21 @@
+--- a/gcc/dwarf2cfi.cc
++++ b/gcc/dwarf2cfi.cc
+@@ -1042,6 +1042,18 @@
+ 
+   add_cfi (cfi);
+   update_row_reg_save (cur_row, reg, cfi);
++
++  /* IRIX: DWARF_FRAME_RETURN_COLUMN (64) is not the return address
++     register ($31).  The CIE says "column 64 is in $31"; when the prologue
++     saves $31, the return address column must be recorded as saved in the
++     same place, or an unwinder keeps reading the return address from $31
++     after the function has reused it.  libgcc then walks the wrong frames
++     and a C++ exception lands with garbage callee-saved registers ($gp = 0).
++     The epilogue side is handled in dwarf2out_frame_debug_cfa_restore.  */
++  if (REG_P (INCOMING_RETURN_ADDR_RTX)
++      && reg == DWARF_FRAME_REGNUM (REGNO (INCOMING_RETURN_ADDR_RTX))
++      && reg != DWARF_FRAME_RETURN_COLUMN)
++    reg_save (DWARF_FRAME_RETURN_COLUMN, sreg, offset);
+ }
+ 
+ /* A subroutine of scan_trace.  Check INSN for a REG_ARGS_SIZE note

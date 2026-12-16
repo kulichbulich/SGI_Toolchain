@@ -1,0 +1,22 @@
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -86,11 +86,14 @@
+    %{mabi=32: -32}%{mabi=n32: -n32}%{mabi=64: -64}%{!mabi*: -n32}"
+ #endif
+ 
+-#ifdef TARGET_SYSTEM_ROOT
+-#define IRIX_SYSTEM_ROOT TARGET_SYSTEM_ROOT
+-#else
+-#define IRIX_SYSTEM_ROOT
+-#endif
++/* Prefix for the absolute IRIX paths (crt1.o, crtn.o, -L/usr/lib32/mips3)
++   used by the specs below.  "%R" is the sysroot the driver is actually
++   using: TARGET_SYSTEM_ROOT relocated relative to the driver's own location
++   (TARGET_SYSTEM_ROOT_RELOCATABLE), or the value of --sysroot=.  Expanding
++   TARGET_SYSTEM_ROOT here instead would bake the build-time install prefix
++   into every link line and make the toolchain impossible to move.  On a
++   native build without a sysroot "%R" expands to nothing.  */
++#define IRIX_SYSTEM_ROOT "%R"
+ 
+ /* Profiling is supported via libprof1.a not -lc_p as in IRIX 3.  */
+ #undef STARTFILE_SPEC

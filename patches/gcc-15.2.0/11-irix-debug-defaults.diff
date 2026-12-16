@@ -1,0 +1,32 @@
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -35,10 +35,28 @@
+   "%{mabi=32: %{!mips*: %{!march*: -mips2}}}", 	\
+   "%{mabi=n32: %{!mips*: %{!march*: -mips3}}}",	\
+   "%{mabi=64: %{!mips*: %{!march*: -mips4}}}",	\
+-  "%{g*: %{!gdwarf*: -gdwarf-3}}", \
++  /* GCC enables variable location views whenever var-tracking is on.  GNU  \
++     as 2.23.2 cannot emit views, so GCC would stop using .loc and write    \
++     its own .debug_line table into the .s file.  Assembling such a file    \
++     with -g (the driver passes --gdwarf2 for .s input) makes gas build a   \
++     second table and die with "duplicate .debug_line sections".  Without   \
++     views GCC emits .loc and gas builds the only line table.  */           \
++  "%{g*: %{!gvariable-location-views*: %{!gno-variable-location-views: \
++     -gno-variable-location-views}}}", \
+   /* Configuration-independent MIPS rules.  */	\
+   BASE_DRIVER_SELF_SPECS
+ 
++/* IRIX dbx and the gdb versions that run on IRIX read DWARF 2/3, not GCC 15's
++   default DWARF 5.  This used to be the driver self spec
++   "%{g*: %{!gdwarf*: -gdwarf-3}}", which also fires on -g0 and turns debug
++   info back ON: "-g -O2 -g0" became "... -g0 -gdwarf-3".  libstdc++ relies on
++   a trailing -g0 when it assembles its pre-generated cxx11-ios_failure-lt.s;
++   with debug info re-enabled the driver passed --gdwarf2 and gas failed
++   with "duplicate .debug_line sections".  A default version does not touch
++   the debug level.  */
++#undef DWARF_VERSION_DEFAULT
++#define DWARF_VERSION_DEFAULT 3
++
+ /* Force the generation of dwarf .debug_frame sections even if not
+    compiling -g.  This guarantees that we can unwind the stack.  */
+ #define DWARF2_FRAME_INFO 1

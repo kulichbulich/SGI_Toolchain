@@ -1,0 +1,4 @@
+# The IRIX sysroot tarball is ~120 MB: keep it in git LFS (as pdaxrom/irix-gcc does).
+*.tar.gz filter=lfs diff=lfs merge=lfs -text
+*.tar.bz2 filter=lfs diff=lfs merge=lfs -text
+*.tar.xz filter=lfs diff=lfs merge=lfs -text

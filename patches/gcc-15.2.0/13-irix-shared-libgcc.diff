@@ -1,0 +1,28 @@
+--- a/gcc/config.gcc
++++ b/gcc/config.gcc
+@@ -2614,7 +2614,10 @@
+ 
+ mips-sgi-irix[56]*)
+ 	tm_file="elfos.h ${tm_file} mips/iris.h"
+-	tmake_file="mips/t-iris mips/t-slibgcc-irix"
++	# t-slibgcc defines SHLIB, so the driver is built with
++	# ENABLE_SHARED_LIBGCC and links C++ against libgcc_s.  The
++	# mips/t-slibgcc-irix named here before does not exist.
++	tmake_file="mips/t-iris t-slibgcc"
+ 	target_cpu_default="MASK_ABICALLS"
+ 	case ${target} in
+ 	*-*-irix5*)
+--- a/libgcc/config.host
++++ b/libgcc/config.host
+@@ -1062,6 +1062,11 @@
+ 	extra_parts="$extra_parts crtbeginS.o crtendS.o crtbeginT.o crti.o crtn.o"
+ 	;;
+ mips-sgi-irix[56]*)
++	# Shared libgcc_s.so.1: without it the executable and libstdc++.so
++	# each carry a private copy of the unwinder, frames registered in one
++	# are invisible to the other, and a C++ exception thrown by
++	# libstdc++.so cannot unwind into the program (std::terminate).
++	tmake_file="$tmake_file t-slibgcc t-slibgcc-gld t-slibgcc-elf-ver"
+ 	extra_parts="irix-crti.o irix-crtn.o crtbegin.o crtend.o"
+ 	;;
+ mips*-*-netbsd*)			# NetBSD/mips, either endian.

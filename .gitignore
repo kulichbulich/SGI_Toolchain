@@ -1,0 +1,5 @@
+# Build area: downloads, sources, build trees, install prefix, test output.
+/tmp/
+# Built packages; deploy/README.md is tracked.
+/deploy/*
+!/deploy/README.md
