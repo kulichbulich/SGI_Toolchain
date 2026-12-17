@@ -1,0 +1,42 @@
+diff --git a/gcc/config/mips/mips.cc b/gcc/config/mips/mips.cc
+index e0ad03f49..c33331599 100644
+--- a/gcc/config/mips/mips.cc
++++ b/gcc/config/mips/mips.cc
+@@ -3148,7 +3148,17 @@ mips_load_store_insns (rtx mem, rtx_insn *insn)
+   bool might_split_p;
+   rtx set;
+ 
+-  gcc_assert (MEM_P (mem));
++  /* Before reload, constrain_operands lets a register match a memory
++     constraint (LRA can spill it), so mips_insn_cost can ask about a load
++     or store alternative whose memory operand is a register: *and<mode>3's
++     byte-load alternative for (and:SI (reg $frame) (const_int 255)), the low
++     byte of a stack address.  Return 0 so that the cost comes from the
++     pattern instead.  */
++  if (!MEM_P (mem))
++    {
++      gcc_assert (!reload_completed);
++      return 0;
++    }
+   mode = GET_MODE (mem);
+ 
+   /* Try to prove that INSN does not need to be split.  */
+diff --git a/gcc/testsuite/gcc.target/mips/insn-cost-reg-load-alt.c b/gcc/testsuite/gcc.target/mips/insn-cost-reg-load-alt.c
+new file mode 100644
+index 000000000..155494352
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/insn-cost-reg-load-alt.c
+@@ -0,0 +1,13 @@
++/* mips_insn_cost used to ICE in mips_load_store_insns: before reload,
++   (and:SI (reg $frame) (const_int 255)) matched *andsi3's byte-load
++   alternative, whose memory operand was the register.  */
++/* { dg-do compile } */
++/* { dg-options "-O1" } */
++
++unsigned int
++f (void)
++{
++  unsigned int h = 0;
++  unsigned long p = (unsigned long) &h;
++  return (unsigned int) p & 0xff;
++}

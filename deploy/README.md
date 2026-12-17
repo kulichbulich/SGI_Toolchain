@@ -47,6 +47,9 @@ mips-sgi-irix6n32-gcc -O2 glapp.c -lGL -o glapp                  # -lGL alone, a
 * `-g` emits DWARF 3 for IRIX `dbx`; on Linux debug with `gdb-multiarch`.
 * C defaults to `-std=gnu23`, where `bool` is a keyword and the sysroot's
   `curses.h` fails; use `-std=gnu17` for such code.
+  * Signal handlers work under C23: the sysroot declares them `void (*)(int)`
+    there.
+* `-rdynamic` exports the program's functions to `dlsym`, as on Linux.
 
 ## Compatibility with IRIX and MIPSpro
 

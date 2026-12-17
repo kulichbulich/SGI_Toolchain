@@ -142,6 +142,13 @@ mix in another GCC's `libgcc_s.so.1` (SGUG ships GCC 9's in
   keyword: the sysroot's `curses.h` (`typedef char bool;`) then fails to
   compile. Use `-std=gnu17` or `-std=gnu99`. Avoid the strict `-std=c99`/
   `-std=c89`: they make the IRIX headers hide POSIX (`strdup`, ...).
+  * C23 also reads the IRIX signal-handler type `void (*)()` as
+    `void (*)(void)`. The sysroot is patched so that under C23 handlers are
+    `void (*)(int)`, and `signal (SIGINT, handler)` compiles.
+  * Other K&R-style function pointers in IRIX headers (`makecontext`, …)
+    still need `-std=gnu17` or a cast.
+* `-rdynamic` exports the program's own functions to `dlsym`, as on Linux
+  (CMake passes it).
 * The IRIX headers declare the C99 additions (`round`, `trunc`, `<complex.h>`,
   ... and, in strict `-std=c99`/`-std=c11` modes, also `snprintf`) only when
   `__c99` is defined, as MIPSpro `-c99` does. GCC defines it for `-std=c99`
@@ -173,7 +180,8 @@ IRIX system compiler. Tested on an O2 (R10000, IRIX 6.5.22) against MIPSpro
 | GCC C++ with MIPSpro C++ libraries (`libGLU`, `libtiff`, ... via `libC`/`libCio`) | works: libstdc++'s `__dynamic_cast` is renamed to `__gxx_dynamic_cast`, so IRIX's run-time linker no longer binds one runtime's calls to the other's (`17-…`) |
 | C99 library (`round`, `fpclassify`, `<complex.h>`, `<fenv.h>`, `strtof`, ...) | used, for n32 and n64 (`18-…`, `patches/sysroot/`); `sin(x)` with `cos(x)` becomes one call of libm's `__dcis` as with MIPSpro, about twice as fast |
 | libstdc++ | every formatted read from an `istream` crashed in GCC 15.2.0-1 (null `ctype` table); fixed (`20-…`). `-lpthread` works (PR 47852), `import std` works (`19-…`, `21-…`) |
-| linking | `-lGL` alone links an OpenGL program, as with IRIX `ld` (`22-…`) |
+| linking | `-lGL` alone links an OpenGL program, as with IRIX `ld` (`22-…`); `-rdynamic` works (`25-…`) |
+| `__builtin_clz`/`ctz` (MIPS III/IV have no clz instruction) | libgcc's helpers are straight-line code, not a byte loop: zstd -19 is 1.47× faster (`24-…`) |
 
 Not compatible, by design: C++ class layouts, `new[]`/`delete[]` and
 exceptions *between* GCC and MIPSpro C++ objects (two different C++ ABIs:
@@ -198,7 +206,8 @@ sh run-tests.sh            # prints PASS/FAIL per program, exit status 0 = all p
 It runs C (n32, n32 with `-g`, o32), C++ (dynamic and static libstdc++,
 o32; an exception unwinds through three frames with destructors), the LTO
 programs, and the IRIX compatibility tests in `tests/compat/` (`long double`,
-C99 library, sin/cos, iostream input, `import std`), and compares their
+C99 library, sin/cos, iostream input, `import std`, clz/ctz, signals, the
+stack-address code that crashed GCC, `-rdynamic` with `dlsym`), and compares their
 output with the same sources built for the host or with a fixed answer.
 
 ## Repository layout

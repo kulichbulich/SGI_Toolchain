@@ -1,0 +1,37 @@
+--- a/usr/include/internal/signal_core.h	2025-05-11 17:54:32.000000000 +0200
++++ b/usr/include/internal/signal_core.h	2026-12-17 21:42:53.386250614 +0100
+@@ -46,8 +46,15 @@
+ __SGI_LIBC_BEGIN_NAMESPACE_STD
+ 
+ #ifndef _KERNEL
++/* C23 reads "( )" as "(void)": declare the POSIX handler type there --
++   SGI_Toolchain sysroot fix (see __sigargs in sys/signal.h).  */
++#if defined(__GNUC__) && defined(__STDC_VERSION__) && \
++    __STDC_VERSION__ > 201710L
++extern void      (*signal(int, void (*)(int)))(int);
++#else
+ extern void      (*signal(int, void (*)( )))( );
+ #endif
++#endif
+ 
+ __SGI_LIBC_END_NAMESPACE_STD
+ 
+--- a/usr/include/sys/signal.h	2025-05-11 17:32:05.000000000 +0200
++++ b/usr/include/sys/signal.h	2026-12-17 21:42:06.589720453 +0100
+@@ -83,7 +83,15 @@
+ /*
+  * Basic defines and types. Ok for ANSI
+  */
+-#if defined(_LANGUAGE_C_PLUS_PLUS) || !_SGIAPI
++/*
++ * C23 reads the empty parameter list of the SGI API's handler type,
++ * void (*)(), as (void), so signal(SIGINT, handler) with the POSIX handler
++ * void handler(int) would not compile: use the POSIX type there --
++ * SGI_Toolchain sysroot fix.
++ */
++#if defined(_LANGUAGE_C_PLUS_PLUS) || !_SGIAPI || \
++    (defined(__GNUC__) && defined(__STDC_VERSION__) && \
++     __STDC_VERSION__ > 201710L)
+ #define __sigargs	int
+ #else
+ #define __sigargs	

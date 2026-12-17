@@ -237,6 +237,39 @@ expect "libstdc++.so.6 defines __gxx_dynamic_cast, not __dynamic_cast" \
 expect "OpenGL program links with -lGL alone, like IRIX ld" \
     "$CC" -O2 "$CT/gl.c" -o "$W/gl" -lGL
 
+# --- fixes found by rebuilding SGUG-RSE packages ----------------------------------
+# The low byte of a stack address was an ICE at -O1 and above (patch 23);
+# libgcc's clz helpers were a byte loop (24); C23 signal handlers in the IRIX
+# headers (patches/sysroot/03); -rdynamic (25).
+echo "SGUG rebuild fixes:"
+for o in -O1 -O2 -O3; do
+    expect "low byte of a stack address compiles at $o (no ICE)" \
+        "$CC" $o -c "$CT/stack_byte.c" -o "$W/stack_byte.o"
+done
+build stack-byte.n32 "$CC" -O2 "$CT/stack_byte.c"
+build clz.n32 "$CC" -O2 "$CT/clz.c"
+# fn_asm <file> <function>: disassembly of one function
+fn_asm() {
+    "$PREFIX/bin/$T-objdump" -d "$1" 2>/dev/null |
+        awk -v f="<$2>:" '$2 == f { p = 1; next } p && /^$/ { exit } p'
+}
+libgcc=$("$CC" -print-libgcc-file-name)
+for f in __clzdi2 __ctzdi2; do
+    fn_asm "$libgcc" $f > "$W/$f.dis"
+    expect "libgcc $f (n32) is straight-line code, not a byte loop (no dsrlv)" \
+        bash -c "test -s '$W/$f.dis' && ! grep -q dsrlv '$W/$f.dis'"
+done
+build signal.n32 "$CC" -O2 "$CT/signal.c"
+expect "signal(SIGINT, void (*)(int)) compiles with -std=c23 (ISO header path)" \
+    bash -c "printf '#include <signal.h>\nstatic void h (int s) { (void) s; }\nint main (void) { return signal (SIGINT, h) == SIG_ERR; }\n' |
+             '$CC' -std=c23 -Werror -xc -c - -o '$W/sigiso.o'"
+build rdynamic.n32 "$CC" -O2 -rdynamic "$CT/rdynamic.c"
+expect "-rdynamic exports the program's functions (.dynsym has rdynamic_probe)" \
+    bash -c "'$PREFIX/bin/$T-readelf' -W --dyn-syms '$OUT/rdynamic.n32' | grep -q ' rdynamic_probe$'"
+expect "without -rdynamic they stay local" \
+    bash -c "'$CC' -O2 '$CT/rdynamic.c' -o '$W/nordynamic' &&
+             ! '$PREFIX/bin/$T-readelf' -W --dyn-syms '$W/nordynamic' | grep -q ' rdynamic_probe$'"
+
 # --- guest runner -----------------------------------------------------------------
 # Expected output comes from the same sources built for the host.
 host_c=$(gcc -O2 "$TESTS/hello.c" -lm -o "$W/host-c" 2>/dev/null && "$W/host-c")
@@ -284,6 +317,10 @@ t c99.n32              '$host_c99'
 t sincos.n32           'sincos: ok'
 t stream.n32           '$host_stream'
 t import-std.n32       'import std: 3.75 1.5'
+t stack-byte.n32       'stack byte: ok'
+t clz.n32              'clz: ok'
+t signal.n32           'signal: ok'
+t rdynamic.n32         'rdynamic: ok'
 if [ \$fail = 0 ]; then echo "ALL GUEST TESTS PASSED"; else echo "GUEST TESTS FAILED"; fi
 exit \$fail
 EOF

@@ -133,12 +133,46 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
     `--allow-shlib-undefined --copy-dt-needed-entries`, IRIX `ld32`'s
     behaviour: `-lGL` alone resolves `gl*` from `libGLcore.so`, whose
     `gl_INTERPRET_END` comes from the graphics driver at run time.
+* 23–25 and sysroot `03` came from rebuilding SGUG-RSE packages (zstd,
+  sqlite, lua, libjpeg-turbo) with 16.2 on o2r10k; see
+  `/media/kulich/data/prj/SGI/SGI_O2_Install/o2_logs/sgug_compare/`.
+  * `23-mips-insn-cost-reg-load-alt.diff` — an upstream bug in GCC 15 and
+    later, unchanged in master as of 2026-12. ICE in `mips_load_store_insns`
+    (`gcc_assert (MEM_P (mem))`) at -O1 and above on the low byte of a stack
+    address. lua 5.3's `makeseed` hits it.
+    * How: `mips_insn_cost` (new in GCC 15) asks `get_attr_insn_count`.
+      Before reload, `constrain_operands` finds no register alternative for
+      `(and:SI (reg $frame) (const_int 255))`, so it accepts `*and<mode>3`'s
+      byte-load alternative: a memory constraint matches any register,
+      because LRA could spill it.
+    * Fix: before reload a register operand gives 0 insns, and the cost
+      comes from the pattern.
+  * `24-irix-libgcc-peel-clz.diff` — `libgcc/config/mips/t-irix-clz` adds
+    `-fpeel-loops` to libgcc2.
+    * MIPS III/IV have no clz, so `__clzdi2`/`__ctzdi2` use longlong.h's
+      generic byte loop. At libgcc's -O2 it stays a loop.
+    * zstd -19 calls `__clzdi2` after every match candidate and took 41.5 s
+      instead of 28.2 s on o2r10k. SGUG's GCC 9.2 builds libgcc at -O3 and
+      was faster than us.
+    * check.sh asserts there is no `dsrlv` in either function.
+  * `25-irix-rdynamic.diff` — `mips/irix.opt` defines `-rdynamic` and
+    `iris.h` maps it to `--export-dynamic`. CMake's Linux platform files
+    pass it, and IRIX GCC rejected it.
 * `patches/sysroot/` — applied to the staged sysroot by the build script.
   `01` hides `__restrict` macros from GCC; `02` gives GCC builtins for
   `fpclassify`/`isnan`/`isgreater`... (MIPSpro's use `__generic`),
   `extern "C"` and int-returning `fe*` in `fenv.h`, GCC's `I`/`complex` in
   `complex.h`, and `_Exit` (declared but missing in libc) as `_exit`.
-  MIPSpro still sees the original text (`#if !defined(__GNUC__)`).
+  `03` handles signal handlers under C23 (GCC's default since 15).
+  * The SGI API declares handlers as `void (*)()`. C23 reads that as
+    `(void)`, so `signal (SIGINT, handler)` did not compile.
+  * Under C23 the handlers are `void (*)(int)`: `__sigargs` in
+    `sys/signal.h`, and the strict-ANSI `signal` in `internal/signal_core.h`.
+  * GCC's fixincludes copies `sys/signal.h` into `include-fixed/`, so this
+    patch must be applied before GCC is built (it is: the sysroot stage
+    comes first).
+  MIPSpro still sees the original text (`#if !defined(__GNUC__)` or a
+  `__GNUC__` condition).
 * binutils 2.23.2 instead of 2.20.1: GCC needs ld >= 2.21 for the LTO linker
   plugin; 2.20.1 gives fat objects, collect2, and no LTO inside `.a`.
 * `patches/gmp-6.2.1` also applies to the gmp 6.3.0 that GCC 16 uses.
