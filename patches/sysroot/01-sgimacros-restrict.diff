@@ -1,0 +1,19 @@
+--- a/usr/include/internal/sgimacros.h	2026-12-16 22:54:20.701489843 +0100
++++ b/usr/include/internal/sgimacros.h	2026-12-16 22:54:20.706629694 +0100
+@@ -66,11 +66,16 @@
+  *
+  */
+ 
++/* GCC knows __restrict in every language mode; IRIX's definition would
++   make it "restrict" (not a C++ keyword) or nothing (losing the alias
++   information) -- SGI_Toolchain sysroot fix.  */
++#if !defined(__GNUC__)
+ #ifdef __c99
+ #  define __restrict restrict
+ #else
+ #  define __restrict
+ #endif /* __c99 */
++#endif /* !__GNUC__ */
+ 
+ #ifdef __cplusplus
+ #  define __SGI_LIBC_BEGIN_EXTERN_C extern "C" {

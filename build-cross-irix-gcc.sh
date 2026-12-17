@@ -1,6 +1,6 @@
 #!/bin/bash
 # build-cross-irix-gcc.sh -- build the IRIX 6.5 cross toolchain on Linux:
-# GNU binutils 2.23.2 + GCC 15.2.0 (C, C++, LTO) for mips-sgi-irix6n32.
+# GNU binutils 2.23.2 + GCC 16.2.0 (C, C++, LTO) for mips-sgi-irix6n32.
 #
 #   bash build-cross-irix-gcc.sh [config.inc]
 #
@@ -102,6 +102,9 @@ if ! stamp_ok sysroot; then
     # writable so the toolchain can be deleted or re-packaged without chmod.
     chmod -R u+w "$SYSROOT"
     test -f "$SYSROOT/usr/lib32/mips3/crt1.o" || die "sysroot has no usr/lib32/mips3/crt1.o"
+    # Header fixes for GCC (C99 classification macros, fenv/complex for C++,
+    # _Exit); see patches/sysroot.  MIPSpro still sees the original text.
+    (cd "$SYSROOT" && apply_patches "$TOP/patches/sysroot")
     stamp sysroot
 fi
 

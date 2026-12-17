@@ -1,8 +1,8 @@
 # Source this file (bash or zsh) to put the IRIX cross toolchain on PATH:
 #
-#   . /path/to/irix-gcc-15.2.0-n32/env.sh
+#   . /path/to/irix-gcc-16.2.0-n32/env.sh
 #
-# Other shells: PATH=/path/to/irix-gcc-15.2.0-n32/bin:$PATH
+# Other shells: PATH=/path/to/irix-gcc-16.2.0-n32/bin:$PATH
 #
 # Sets IRIX_GCC_PREFIX (the toolchain root) and IRIX_SYSROOT (the IRIX 6.5
 # headers and libraries the compiler uses).

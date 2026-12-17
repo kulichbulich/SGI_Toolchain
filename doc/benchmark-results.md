@@ -1,0 +1,525 @@
+# Benchmark results behind the flag recommendations
+
+This document holds the measured data behind
+[compiler-tuning.md](compiler-tuning.md): machines, method, every flag-tuning
+round, and where the raw data lives. The numbers are copied from the
+write-ups of the measurement runs (see [Sources](#sources)); nothing here was
+re-measured, except the SGI_Toolchain code comparison in
+[compiler-tuning.md](compiler-tuning.md#does-this-apply-to-sgi_toolchain).
+
+All GCC numbers come from GCC 15.2.0 + binutils 2.23.2 (`SGI_GCC/irix-gcc-lto`,
+the predecessor of this toolchain, which generates the same instructions),
+unless a row says GCC 9.2 or clang.
+
+## Contents
+
+- [Machines](#machines)
+- [Programs and correctness checks](#programs-and-correctness-checks)
+- [Method](#method)
+- [The suite on the R10000 (2026-12-11 to 12-13)](#the-suite-on-the-r10000-2026-12-11-to-12-13)
+- [Flag tuning on the R10000, MIPS III (2026-12-13)](#flag-tuning-on-the-r10000-mips-iii-2026-12-13)
+- [Flag tuning on the R5000 (2026-12-14)](#flag-tuning-on-the-r5000-2026-12-14)
+- [One flag set for both CPUs (2026-12-14)](#one-flag-set-for-both-cpus-2026-12-14)
+- [GCC 9.2 against GCC 15.2 (2026-12-14)](#gcc-92-against-gcc-152-2026-12-14)
+- [GCC 15.2, 15.3 and 16.2 (2026-12-16)](#gcc-152-153-and-162-2026-12-16)
+- [R5000 against R10000, same binaries](#r5000-against-r10000-same-binaries)
+- [Why MIPSpro's matmul is 2× faster](#why-mipspros-matmul-is-2-faster)
+- [Sources](#sources)
+
+## Machines
+
+| | R10000 O2 (`o2r10k`) | R5000 O2 (`o2r5k`) |
+| --- | --- | --- |
+| CPU | R10000 rev 2.7, 195 MHz, R10010 FPU | R5000 rev 2.1, 200 MHz |
+| caches | 32 + 32 KB L1, 1 MB L2 | 32 + 32 KB L1, 1 MB L2 |
+| RAM | 256 MB | 256 MB |
+| OS | IRIX 6.5.22m | IRIX 6.5.22m (a clone of the R10000's disk) |
+| disk | BlueSCSI v2, sync Fast-10 | BlueSCSI v2 |
+
+- Both machines share the O2's memory system: main-memory bandwidth is the
+  same on both (stream triad ~70–80 MB/s).
+- The R10000 is out-of-order with two FP units; the R5000 is in-order with one.
+- The first R5000 numbers (runner id `kulich-o2`, kernels 2026-08, lame
+  2026-09) came from an R5000 rev 2.1 / 200 MHz O2 as well; the 2026-12 R5000
+  runs reproduce them within 1–5 %.
+- o2r5k's `/etc/compiler.defaults` is `-DEFAULT:abi=n32:isa=mips4:proc=r10k`
+  (inherited from the R10000 clone), so MIPSpro there schedules for the R10000
+  unless given `-r5000`.
+
+## Programs and correctness checks
+
+| Program | Argument | Metric | Check |
+| --- | --- | --- | --- |
+| lame 4.0 | `workload-100.raw` (56.7 s of audio) | wall seconds, lower is better | MP3 bit-identical: `cksum` 2340325243 (suite md5 `c1bbb4e2371d3be834aeb1b67aec2d85`) |
+| kernels | 20 (SCALE) | CPU seconds, sum of 9 kernels | checksum-int 732585280 |
+| dhrystone 2.1 | 1 000 000 loops | VAX MIPS | checksum-int 867289527, `validate PASS` |
+| whetstone | 10 000 loops | MWIPS (suite units) | checksum-int 1097166992, `validate PASS` |
+| linpack | 200 (n = 100, double) | MFLOPS | solution mean 1.000000, `validate PASS` |
+| stream | 10 passes, 2 000 000 doubles | triad MB/s | array sums 3.000000, `validate PASS` |
+
+- lame's options: `-r -s 44.1 --bitwidth 16 --signed --little-endian -t
+  --noreplaygain --silent -m j -b 128 -q 3`.
+- The nine kernels (`codegen/` in SGI_Benchmark) each isolate one optimisation:
+  `dot` (serial FP sum), `reduce`, `matmul` (64³), `branchy`, `stride`,
+  `switch` (indirect jump per element), `bits`, `dead`, `tiny/call` (a
+  4-instruction leaf in another file).
+- dhrystone and whetstone were rewritten so that no compiler can delete timed
+  work (SGI_Benchmark PORTING.md bugs 60–62): every result is observed, starting
+  values are `volatile`, and procedures are called through volatile pointers.
+  Rows from before 2026-12-12 are not comparable with later ones.
+- The suite's whetstone counts its own loop units; compare its MWIPS only with
+  each other, not with published Whetstone results.
+
+## Method
+
+- **Builds.** GCC variants were cross-built on the PC; MIPSpro 7.4.4m variants
+  were built natively on the O2. All GCC rows use `-mabi=n32 -std=gnu99
+  -ffp-contract=off` unless they say `-Ofast`. GCC lame binaries were linked
+  `-static`, MIPSpro lame binaries dynamically.
+- **Runs.** Three rounds, every binary once per round, median reported. Every
+  run's checksum and `validate` were checked; a variant that changed lame's MP3
+  is marked "differs" and excluded from recommendations.
+- **Geomean.** For each program, speed relative to the reference binary on the
+  same machine (time ratio for lame and kernels, rate ratio for the others);
+  geomean = geometric mean over the six programs. The reference `g.base` is the
+  suite's GCC 15 LTO build: `-march=mips3 -O3 -flto -ffp-contract=off`.
+- **Noise.** Wall times (lame) vary up to 5 % between boots while user CPU time
+  stays within 0.7 %; the other programs use CPU time. IRIX's `clock()` steps
+  by 10 ms. Repeated variants agreed within 1–2 % across rounds.
+- **The suite's optimisation levels** (`vocab/gcc.mk`): `O2` = `-O2`, `O3` =
+  `-O3`, `OMAX` = `-O3 -funroll-loops` (GCC) / `-O3 -fomit-frame-pointer`
+  (clang) / `-O3 -IPA -OPT:Olimit=0` (MIPSpro), `OLTO` = `-O3 -flto` (GCC) /
+  `-O3 -IPA` (MIPSpro). `-isa-mips4` cells add `-march=mips4`.
+- **MIPSpro strict-IEEE set** (used in every MIPSpro row so that it computes the
+  same bits as GCC): `-OPT:IEEE_arithmetic=1:roundoff=0
+  -OPT:fast_exp=OFF:fast_complex=OFF
+  -OPT:IEEE_NaN_inf=ON:fold_reassociate=OFF:recip=OFF:rsqrt=OFF:div_split=OFF`,
+  with `-n32 -c99`.
+
+## The suite on the R10000 (2026-12-11 to 12-13)
+
+All 168 cross-built cells and 30 MIPSpro native cells; 196 of 198 OK in the
+first run, 132 of 132 in the re-run with the fixed dhrystone/whetstone. The two
+failures are GCC 9.2 `-isa-mips4` lame at O3 and OLTO (SIGBUS, the `lwxc1`
+defect), on both O2s.
+
+**lame**, median wall seconds; in brackets the speed-up against the R5000 O2
+(`kulich-o2`, 2026-09) for the same binary:
+
+| level | gcc 9.2 | gcc 15 | gcc 15 LTO | clang 18 | MIPSpro 7.4.4m |
+| --- | --- | --- | --- | --- | --- |
+| O2 | 36.99 (1.74×) | 37.82 (1.70×) | 36.79 (1.74×) | 35.04 | 36.51 |
+| O3 | 35.68 (1.75×) | 36.15 (1.76×) | 36.26 (1.77×) | 34.94 | 35.42 |
+| O2 mips4 | 34.00 (1.84×) | 32.06 (1.94×) | 32.55 (1.92×) | 32.09 | – |
+| O3 mips4 | SIGBUS | 32.08 (1.89×) | 32.07 (1.89×) | 32.01 | – |
+| OLTO | 36.14 (1.77×) | – | 36.68 (1.72×) | – | 34.96 |
+| OLTO mips4 | SIGBUS | – | **31.98** (1.91×) | – | – |
+| OMAX | 35.33 (1.69×) | 36.42 (1.63×) | 36.41 (1.63×) | 34.73 | 34.35 |
+| O0 | 104.13 (1.84×) | 104.11 (1.85×) | 104.60 (1.83×) | 103.83 (1.87×) | 116.89 |
+
+- mips4 against mips3 at O2: R10000 −8 to −15 %, R5000 −2 to −3 %.
+- OMAX against O3: R10000 −1 to +1 %, R5000 −4 to −8 %.
+- By user CPU time at O2, clang and MIPSpro (33.4–33.7 s) are about 4 % faster
+  than the three GCC builds (34.7–35.3 s); the wall-time gaps are partly noise.
+
+**kernels**, `codegen/run-bench.sh`, SCALE=20, best of 3, seconds (all 17
+variants give checksum 732585280):
+
+| variant | R5000 | R10000 | speed-up |
+| --- | --- | --- | --- |
+| gcc15 -O0 | 22.44 | 14.84 | 1.51× |
+| gcc15 -O1 | 6.30 | 4.56 | 1.38× |
+| gcc15 -O2 | 5.54 | 4.42 | 1.25× |
+| gcc15 -O3 | 5.54 | 4.35 | 1.27× |
+| gcc15 -O2 -funroll-loops | 4.39 | 3.52 | 1.25× |
+| gcc15 -O3 -funroll-loops | 4.38 | 3.51 | 1.25× |
+| gcc15 -O3 -funroll-loops -mtune=r10000 | 4.57 | 3.50 | 1.31× |
+| MIPSpro -O0 | 20.89 | 15.05 | 1.39× |
+| MIPSpro -O1 | 16.60 | 12.44 | 1.33× |
+| MIPSpro -O2 | 5.33 | 3.83 | 1.39× |
+| MIPSpro -O3 | 4.84 | 3.41 | 1.42× |
+| MIPSpro -O3 -IPA | 3.48 | 2.55 | 1.36× |
+
+MIPSpro time / GCC time at the same level: O2 0.96 (R5000) and 0.87 (R10000);
+O3 0.87 and 0.78. GCC `-O3 -funroll-loops` (3.51 s) almost catches MIPSpro
+`-O3` (3.41 s) on the R10000.
+
+**dhrystone** (VAX MIPS) and **whetstone** (MWIPS), fixed suite:
+
+| level | gcc 9.2 | gcc 15 | gcc 15 LTO | clang | MIPSpro |
+| --- | --- | --- | --- | --- | --- |
+| dhrystone O2 | 253 | 259 | 260 | 172 | 251 |
+| dhrystone OMAX | 258 | 260 | 261 | 229 | 262 |
+| dhrystone OLTO | 267 | – | 254 | – | 262 |
+| whetstone O2 | 231 | 297 | 298 | 269 | 286 |
+| whetstone O2 mips4 | 235 | 301 | 301 | 271 | – |
+| whetstone O3 mips4 | 237 | 220 ¹ | 280 | 270 | – |
+| whetstone OLTO | 227 | – | 283 | – | **316** |
+
+¹ Layout outlier: the hot functions have the same instructions as the LTO
+build's (280), only at different addresses; all of the loss is in module 8
+(2.30 s against 1.15–1.33 s).
+
+clang keeps a frame pointer in every function on this target
+(`-mframe-pointer=all`); that costs it on every call (kernels' `tiny/call` 2.7×
+slower, dhrystone 172 against ~260). With `-fomit-frame-pointer` (its OMAX) it
+reaches 229.
+
+## Flag tuning on the R10000, MIPS III (2026-12-13)
+
+The first tuning round asked how close GCC and clang get to MIPSpro. 19
+variants of kernels, whetstone and dhrystone, all `-march=mips3`, three rounds,
+median:
+
+| variant | flags (besides `-ffp-contract=off`) | kernels s | whetstone MWIPS | dhrystone VAX MIPS |
+| --- | --- | --- | --- | --- |
+| gcc 15 O2 (suite) | `-O2` | 4.44 | 299 | 255 |
+| gcc 15 | `-O2 -mno-shared` | 4.37 | **312** | **300** |
+| gcc 15 OMAX (suite) | `-O3 -funroll-loops` | 3.52 | 283 | 255 |
+| gcc 15 | `-O3 -funroll-loops -mno-shared` | 3.52 | 292 | **300** |
+| gcc 15 | … `-mno-shared -mtune=r10000` | 3.55 | 294 | 285 |
+| gcc 15 | … + `-floop-nest-optimize` | 3.55 | 306 | 292 |
+| gcc 15 | … + `-fmodulo-sched -fmodulo-sched-allow-regmoves` | 3.55 | 294 | 285 |
+| gcc 15 | … + `-fno-math-errno` | 3.55 | 294 | 285 |
+| gcc 15 LTO OLTO (suite) | `-O3 -flto` | 4.35 | 283 | 254 |
+| gcc 15 LTO | `-O3 -funroll-loops -mno-shared -mtune=r10000 -flto` | **3.46** | 294 | 296 |
+| clang O2 (suite) | `-O2` | 4.69 | 265 | 166 |
+| clang OMAX (suite) | `-O3 -fomit-frame-pointer` | 4.41 | 297 | 228 |
+| clang | … + `-funroll-loops` | 4.42 | 297 | 228 |
+| clang | `-fno-pic` (3 variants) | crash | crash | crash |
+| MIPSpro O2 | `-O2` | 3.84 | 287 | 247 |
+| MIPSpro O3 | `-O3` | 3.40 | 281 | 262 |
+| MIPSpro OLTO | `-O3 -IPA` | **3.29** | **316** | **266** |
+
+Per kernel, seconds (median of 3):
+
+| variant | total | dot | reduce | matmul | branchy | stride | switch | bits | tiny/call |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gcc `-O2` | 4.44 | 1.23 | 0.17 | 0.38 | 0.57 | 0.04 | 1.30 | 0.59 | 0.16 |
+| gcc `-O3 -funroll-loops` | 3.52 | 0.75 | 0.09 | 0.29 | 0.41 | 0.03 | 1.30 | 0.53 | 0.12 |
+| gcc LTO tuned | 3.46 | 0.78 | 0.09 | 0.29 | 0.41 | 0.03 | 1.30 | 0.52 | 0.04 |
+| clang `-O2` | 4.69 | 1.26 | 0.00 | 0.40 | 0.70 | 0.05 | 1.27 | 0.60 | 0.41 |
+| clang OMAX | 4.41 | 1.20 | 0.00 | 0.47 | 0.68 | 0.04 | 1.28 | 0.60 | 0.14 |
+| MIPSpro `-O3` | 3.40 | 0.68 | 0.13 | 0.14 | 0.46 | 0.04 | 1.29 | 0.52 | 0.14 |
+| MIPSpro `-O3 -IPA` | 3.29 | 0.68 | 0.13 | 0.15 | 0.46 | 0.02 | 1.29 | 0.52 | 0.04 |
+
+Whetstone module 8 (procedure calls), seconds: gcc `-O2` 1.15, gcc
+`-O2 -mno-shared` 1.01, gcc `-O3 -funroll-loops` 1.27, clang `-O2` 1.51,
+MIPSpro `-O3 -IPA` 1.01.
+
+- clang's `reduce` 0.00 s: it replaces the loop with the closed formula of the
+  arithmetic series.
+- clang's `-fno-pic` binaries die with SIGSEGV before printing; not
+  investigated.
+- The recommendation of this round (`-O3 -funroll-loops -mno-shared`, MIPS III)
+  is superseded by the MIPS IV rounds below, which are 12–18 % faster on lame.
+
+## Flag tuning on the R5000 (2026-12-14)
+
+Six programs per variant. Round 1: 14 variants; round 2: 10 (PGO and extra
+flags); round 3: MIPSpro feedback redone. Speed relative to `g.base` (higher is
+better), lame in wall seconds. Round-2 numbers where a variant ran in both
+rounds (they agree within 1–2 %).
+
+| variant | lame s | kern | dhry | whet | linp | strm | geomean | MP3 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| gcc 15 LTO suite (`-mips3 -O3 -flto`) | 63.4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.000 | ok |
+| **gcc `-march=r5000 -O3 -funroll-loops -mno-shared -flto`** | **55.2** | 1.27 | 1.08 | 1.07 | 1.31 | 1.14 | **1.166** | ok |
+| … same, `-march=mips3` | 57.6 | 1.27 | 1.07 | 1.04 | 0.98 | 1.14 | 1.098 | ok |
+| … same, `-mtune=r5000` on mips3 | 59.1 | 1.31 | 1.08 | 1.05 | 1.01 | 1.14 | 1.106 | ok |
+| … without `-funroll-loops` | 59.9 | 1.18 | 1.08 | 1.05 | 1.19 | 1.03 | 1.096 | ok |
+| … `-O2` (no unrolling) | 60.0 | 1.11 | 1.08 | 1.06 | 1.19 | 1.03 | 1.087 | ok |
+| … + `-fprefetch-loop-arrays` | 56.1 | 1.27 | 1.08 | 1.07 | 1.32 | 1.12 | 1.161 | ok |
+| … + `-mno-check-zero-division` | 55.0 | 1.27 | 1.08 | 1.07 | 1.32 | 1.14 | 1.169 | ok |
+| … + `-fipa-pta` | 55.5 | 1.28 | 1.08 | 1.07 | 1.28 | 1.14 | 1.162 | ok |
+| … + `-floop-nest-optimize` (Graphite) | 57.1 | 1.04 | 1.08 | 1.07 | 1.36 | 1.16 | 1.131 | ok |
+| … + PGO (`-fprofile-use`) | **54.3** | 1.22 | 1.41 | 1.86 ² | 1.18 | 1.16 | 1.310 ² | ok |
+| … `-Ofast` | 54.0 | 1.27 | 1.08 | 1.14 | 1.48 | 1.16 | 1.211 | **differs** |
+| MIPSpro suite (`-mips3 -O3 -IPA`, strict IEEE) | 66.0 | 1.18 | 0.84 | 1.05 | 1.09 | 1.10 | 1.033 | ok |
+| MIPSpro `-mips4 -r5000 -O3 -IPA`, strict IEEE, madd off | 57.0 | 1.23 | 0.85 | 1.09 | 1.08 | 1.07 | 1.064 | ok |
+| **MIPSpro … + `-TARG:madd=ON`** | **55.9** | 1.30 | 0.85 | 1.14 | 1.31 | 1.05 | **1.119** | ok |
+| … + feedback (`-fb_create`/`-fb_opt`) ³ | **54.4** | 1.30 | 0.87 | 1.14 | 1.34 | 1.10 | 1.140 | ok |
+| … + `-INLINE:aggressive=ON -OPT:unroll_times_max=8` | 57.3 | 1.30 | 0.85 | 1.14 | 1.33 | 1.12 | 1.129 | ok |
+| … + `-OPT:alias=typed` | 54.8 | 1.30 | 0.86 | 1.14 | 1.28 | 1.08 | 1.125 | **differs** |
+| MIPSpro `-Ofast=ip32_5k` + strict IEEE + madd | 53.8 | 1.22 | 0.86 | 1.14 | 1.35 | 1.08 | 1.127 | **differs** |
+| MIPSpro `-Ofast=ip32_5k` | 53.9 | 1.69 ⁴ | 0.86 | 1.20 | 1.35 | 1.10 | 1.204 ⁴ | **differs** |
+
+² Artefact: with PGO, whetstone module 8 (procedure P3) falls from 3.06 to
+0.12 s because the loop-invariant body is hoisted after inlining.
+³ Round 3. MIPSpro 7.4.4m silently ignores `-fb_opt <dir>` (the form cc(1)
+describes); only `-fb_opt <dir>/<exe>`, the same prefix as
+`-fb_create <dir>/<exe>`, works. Check that the final binary differs from the
+non-feedback one.
+⁴ Artefact: FP reassociation collapses the benchmark's repeated `dot` loop
+(0.08 s, 10× faster).
+
+Round 2 in absolute numbers (median of 3):
+
+| variant | lame s | kern s | dhry | whet | linp | strm | geomean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| g.base | 63.42 | 5.38 | 245.3 | 140.6 | 25.3 | 72.7 | 1.000 |
+| g.r5 (`-march=r5000 -O3 -funroll-loops -mno-shared -flto`) | 55.19 | 4.24 | 264.7 | 150.6 | 33.0 | 82.8 | 1.166 |
+| g.r5 + `-mno-check-zero-division` | 55.01 | 4.22 | 264.7 | 150.6 | 33.3 | 82.8 | 1.169 |
+| g.r5 + `-fipa-pta` | 55.46 | 4.21 | 264.7 | 150.6 | 32.3 | 82.8 | 1.162 |
+| g.r5 + Graphite | 57.11 | 5.18 | 264.7 | 150.4 | 34.3 | 84.2 | 1.131 |
+| g.r5 + PGO | **54.27** | 4.42 | 344.9 | 261.1 ² | 29.7 | 84.2 | 1.310 ² |
+| MIPSpro suite | 66.04 | 4.55 | 207.0 | 148.1 | 27.6 | 80.0 | 1.033 |
+| MIPSpro `-mips4 -r5000 -O3 -IPA -TARG:madd=ON` | 55.94 | 4.13 | 209.2 | 160.0 | 33.0 | 76.2 | 1.119 |
+| … + `-INLINE:aggressive=ON -OPT:unroll_times_max=8` | 57.34 | 4.13 | 208.5 | 160.0 | 33.6 | 81.4 | 1.129 |
+
+Per kernel, round 1, seconds:
+
+| variant | dot | reduce | matmul | branchy | stride | switch | bits | tiny/call |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| g.base (`-mips3 -O3 -flto`) | 1.17 | 0.22 | 1.08 | 0.66 | 0.07 | 1.25 | 0.84 | 0.08 |
+| g.r5 | 0.83 | 0.26 | 0.59 | 0.51 | 0.08 | 1.18 | 0.71 | 0.06 |
+| g.r5 without unrolling | 0.78 | 0.32 | 0.65 | 0.65 | 0.08 | 1.18 | 0.84 | 0.08 |
+| g.r5 at `-O2` | 1.15 | 0.22 | 0.70 | 0.56 | 0.07 | 1.28 | 0.74 | 0.08 |
+| MIPSpro suite | 0.87 | 0.33 | 0.36 | 0.76 | 0.05 | 1.33 | 0.84 | 0.06 |
+| MIPSpro `-r5000 -TARG:madd=ON` | 0.82 | 0.34 | 0.27 | 0.58 | 0.05 | 1.26 | 0.76 | 0.06 |
+
+Binary sizes (bytes): GCC lame (static) 361 622 for g.base, 431 285 for g.r5,
+343 461 without unrolling, 302 709 with PGO, 281 861 at `-O2`. MIPSpro lame
+(dynamic) 617 768 for the tuned build.
+
+Recommended MIPSpro 7.4.4m flags for the R5000, for comparison:
+`-n32 -mips4 -r5000 -O3 -IPA -TARG:madd=ON` plus the strict-IEEE set, linked
+with `-n32 -mips4`; feedback adds 2–3 % on lame. Do not use
+`-OPT:alias=typed` or `-Ofast` for lame-like code.
+
+## One flag set for both CPUs (2026-12-14)
+
+Every MIPS IV binary runs on both the R5000 and the R10000; the R5000 O2 runs
+IRIX's 32-bit kernel, so the binaries stay n32. The variants differ only in
+scheduling. All use `-mabi=n32 -mno-shared -flto -ffp-contract=off` and
+`-O3 -funroll-loops` unless noted:
+
+| variant | flags |
+| --- | --- |
+| g.base | suite: `-march=mips3 -O3 -flto` (reference) |
+| u.m3 | `-march=mips3` |
+| u.t5 | `-march=mips4 -mtune=r5000` (= `-march=r5000`, byte-identical) |
+| u.t10 | `-march=mips4` (tunes for the R10000) |
+| u.t7 | `-march=mips4 -mtune=rm7000` |
+| u.sb1 | `-march=mips4 -mtune=sb1` |
+| u.t5O2 | `-march=mips4 -mtune=r5000 -O2 -funroll-loops` |
+| u.t5sp | u.t5 + `-fsched-pressure` |
+| u.t5ns | u.t5 + `-fno-schedule-insns` |
+| u.t5ntm | u.t5 + `-fno-trapping-math` |
+| u.t10ns, u.sb1ns, u.t7ns | the tuning + `-fno-schedule-insns` (round 2) |
+| u.t10sp | u.t10 + `-fsched-pressure` (round 2) |
+| m.r5m | MIPSpro `-n32 -mips4 -c99 -r5000 -O3 -IPA -TARG:madd=ON` + strict IEEE |
+
+**R5000, round 1** (198 runs, all checks OK, MP3 bit-identical everywhere):
+
+| variant | lame s | kern s | dhry | whet | linp | strm | geomean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| g.base | 63.08 | 5.44 | 245.3 | 140.6 | 25.0 | 73.8 | 1.000 |
+| u.m3 | 57.96 | 4.27 | 263.5 | 146.4 | 23.8 | 82.8 | 1.087 |
+| **u.t5** | 55.12 | 4.29 | 264.7 | 150.6 | 33.0 | 84.2 | **1.167** |
+| u.t10 | 57.16 | 4.10 | 263.5 | 150.6 | 28.2 | 84.2 | 1.138 |
+| u.t7 | 55.45 | 4.47 | 263.5 | 151.3 | 29.3 | 84.2 | 1.135 |
+| u.sb1 | 57.35 | 4.44 | 255.2 | 151.1 | 27.5 | 85.7 | 1.115 |
+| u.t5O2 | 54.70 | 4.22 | 264.7 | 150.4 | 29.3 | 84.2 | 1.148 |
+| u.t5sp | 57.20 | 4.23 | 264.7 | 150.2 | 33.0 | 84.2 | 1.162 |
+| **u.t5ns** | 55.97 | 4.21 | 264.7 | 150.6 | 33.0 | 84.2 | **1.168** |
+| u.t5ntm | 55.72 | 4.51 | 264.7 | 150.4 | 35.4 | 82.8 | 1.165 |
+| m.r5m (MIPSpro) | 56.02 | 4.14 | 209.2 | 160.0 | 32.3 | 80.0 | 1.124 |
+
+**R10000, round 1** (198 runs, all checks OK, same MP3 as on the R5000):
+
+| variant | lame s | kern s | dhry | whet | linp | strm | geomean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| g.base | 35.90 | 4.33 | 253.0 | 282.5 | 78.5 | 73.8 | 1.000 |
+| u.m3 | 35.24 | 3.42 | 298.0 | 290.7 | 70.3 | 81.4 | 1.075 |
+| u.t5 | 31.02 | 3.45 | 290.4 | 288.2 | 70.9 | 81.4 | 1.092 |
+| u.t10 | 29.87 | 3.45 | 298.0 | 293.3 | 75.1 | 80.0 | 1.114 |
+| u.t7 | 30.56 | 3.39 | 290.4 | 294.1 | 73.2 | 78.7 | 1.101 |
+| u.sb1 | **28.98** | 3.52 | 283.2 | 295.9 | 69.2 | 81.4 | 1.096 |
+| u.t5O2 | 30.95 | 3.46 | 290.4 | 292.4 | 71.5 | 80.0 | 1.093 |
+| u.t5sp | 31.03 | 3.53 | 287.4 | 289.0 | 85.3 | 81.4 | 1.120 |
+| **u.t5ns** | 30.90 | 3.46 | 293.4 | 289.0 | **87.9** | 81.4 | **1.134** |
+| u.t5ntm | 31.16 | 3.46 | 290.4 | 286.5 | 72.0 | 80.0 | 1.089 |
+| m.r5m (MIPSpro, R5000 flags) | 35.54 | 3.68 | 267.2 | **316.5** | 79.2 | 77.4 | 1.068 |
+
+m.r5m is scheduled for the R5000, so it is not a fair R10000 MIPSpro number
+(its `dot` takes 1.25 s against 0.68 s with R10000 scheduling).
+
+**R10000, round 2** (144 runs, all checks OK; the references reproduce
+round 1):
+
+| variant | lame s | kern s | dhry | whet | linp | strm | geomean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| g.base | 36.06 | 4.33 | 253.0 | 282.5 | 77.8 | 73.8 | 1.000 |
+| **u.t5ns** | 30.76 | 3.46 | 293.4 | 289.0 | **86.2** | 81.4 | **1.134** |
+| **u.sb1ns** | **28.30** | 3.61 | 291.9 | **297.6** | 79.9 | 81.4 | **1.132** |
+| u.t10ns | 30.16 | 3.53 | 296.4 | 294.1 | 80.6 | 81.4 | 1.127 |
+| u.t10sp | 30.26 | 3.46 | 296.4 | 294.1 | 80.6 | 80.0 | 1.126 |
+| u.t7ns | 30.66 | 3.47 | 291.9 | 294.1 | 81.4 | 80.0 | 1.122 |
+| u.t10 | 29.87 | **3.45** | **298.0** | 293.3 | 76.4 | 80.0 | 1.120 |
+| u.t5 | 31.42 | 3.45 | 290.4 | 288.2 | 70.9 | 81.4 | 1.092 |
+
+**Both machines, round 1** ("both" = geometric mean of the two geomeans):
+
+| variant | R5000 | R10000 | both | worse of the two |
+| --- | --- | --- | --- | --- |
+| **u.t5ns** | 1.168 | 1.134 | **1.151** | **1.134** |
+| u.t5sp | 1.162 | 1.120 | 1.141 | 1.120 |
+| u.t5 | 1.167 | 1.092 | 1.129 | 1.092 |
+| u.t10 | 1.138 | 1.114 | 1.126 | 1.114 |
+| u.t5ntm | 1.165 | 1.089 | 1.126 | 1.089 |
+| u.t5O2 | 1.148 | 1.093 | 1.120 | 1.093 |
+| u.t7 | 1.135 | 1.101 | 1.118 | 1.101 |
+| u.sb1 | 1.115 | 1.096 | 1.105 | 1.096 |
+| m.r5m (MIPSpro) | 1.124 | 1.068 | 1.096 | 1.068 |
+| u.m3 | 1.087 | 1.075 | 1.081 | 1.075 |
+
+Round 2 on the R5000 (u.t5ns against u.sb1ns, u.t10ns, u.t7ns, u.t10sp) has
+not been run; it decides between `-mtune=r5000` and `-mtune=sb1` for the
+universal set.
+
+## GCC 9.2 against GCC 15.2 (2026-12-14)
+
+On the R10000, with the three best flag sets rebuilt by GCC 9.2
+(`SGI_GCC/irix-gcc-9.2`, target `mips-sgi-irix6.5`). Without
+`-mno-lxc1-sxc1`, all three GCC 9.2 lame binaries die with SIGBUS after
+0.15 s (`lwxc1 $f2,t3(s5)` in `L3psycho_anal_vbr`: s5 = 0xffffffff800c56f8 and
+t3 = 0xffffffff90015a24 sum to 0x100db11c in 32 bits, but to
+0xffffffff100db11c in the CPU's 64-bit address adder). With the switch:
+
+| variant | lame s | kern s | dhry | whet | linp | strm | geomean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| g.base (gcc 15, suite) | 35.92 | 4.34 | 253.0 | 282.5 | 78.5 | 73.8 | 1.000 |
+| **u.t5ns** (gcc 15.2) | 30.80 | 3.46 | 291.9 | 289.0 | 87.0 | 81.4 | **1.133** |
+| u.sb1ns (gcc 15.2) | 28.48 | 3.61 | 291.9 | 297.6 | 80.6 | 81.4 | 1.131 |
+| g9x.sb1ns (gcc 9.2 `-mno-lxc1-sxc1`) | 29.62 | 3.64 | 283.2 | 241.0 | 82.1 | 81.4 | 1.081 |
+| g9x.t5ns (gcc 9.2 `-mno-lxc1-sxc1`) | 32.14 | 3.50 | 281.8 | 238.1 | 82.9 | 81.4 | 1.072 |
+| g9x.t10 (gcc 9.2 `-mno-lxc1-sxc1`) | 32.44 | 3.53 | 298.0 | 238.1 | 80.6 | 80.0 | 1.070 |
+
+Without the switch, GCC 9.2's linpack is 89.7 (t5ns), 82.9 (sb1ns) and 77.8
+(t10) MFLOPS, so `-mno-lxc1-sxc1` costs GCC 9.2 about 8 % on linpack with
+R5000 tuning. The ranking of the tunings is the same for both compiler
+versions.
+
+## GCC 15.2, 15.3 and 16.2 (2026-12-16)
+
+On the R10000, built by SGI_Toolchain's own builds of each version (all with
+patch 14), two flag sets: `u` = `-march=mips4 -mtune=r5000
+-fno-schedule-insns -O3 -funroll-loops -mno-shared -flto -ffp-contract=off`
+(the universal set) and `m3` = the same with `-march=mips3` and without
+`-fno-schedule-insns`. Ratios to MIPSpro `-n32 -mips4 -O3 -IPA` (m.r5m =
+1.00) in the same run; 3 rounds, medians, every check OK.
+
+Run 1, the versions (16.2 with patches 01-14 only):
+
+| variant | lame | kern | dhry | whet | linp | strm | geomean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 15.2 `m3` | 1.01 | 1.08 | 1.12 | 0.92 | 0.95 | 1.05 | 1.018 |
+| 15.2 `u` | 1.12 | 1.07 | 1.09 | 0.91 | 1.08 | 1.03 | 1.048 |
+| 15.3 `m3` | 1.02 | 1.08 | 1.12 | 0.93 | 0.92 | 1.05 | 1.016 |
+| 15.3 `u` | 1.12 | 1.04 | 1.09 | 0.92 | 1.07 | 1.03 | 1.044 |
+| 16.2 `m3` | 1.00 | 1.06 | 1.10 | 0.98 | 1.01 | 1.05 | 1.033 |
+| 16.2 `u` | 1.17 | 1.07 | 1.04 | 0.95 | 1.05 | 1.03 | **1.050** |
+
+Run 2, 16.2 with the IRIX compatibility patches 15-22 (`g162c`) against
+run 1's 16.2 binaries:
+
+| variant | lame | kern | dhry | whet | linp | strm | geomean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16.2 01-14 `m3` | 1.00 | 1.06 | 1.10 | 0.98 | 1.00 | 1.03 | 1.030 |
+| 16.2 01-14 `u` | 1.15 | 1.07 | 1.04 | 0.95 | 1.01 | 1.05 | 1.043 |
+| 16.2 01-22 `m3` | 1.02 | 1.06 | 1.10 | 0.99 | 1.03 | 1.05 | 1.041 |
+| 16.2 01-22 `u` | 1.15 | 1.07 | 1.04 | 0.98 | 1.05 | 1.05 | **1.057** |
+
+- lame `u`: 31.03 s (MIPSpro 35.67 s).
+- Whetstone gains from patch 18: `sin(x)*cos(x)` in its trig module is now
+  one call of libm's `__dcis`, as MIPSpro does. The module takes 0.52 s
+  instead of 0.57 s (MIPSpro 0.48 s); MWIPS 300.3 → 311.5 (`u`).
+- The linpack difference (79.9 → 82.9 MFLOPS) is within the spread of single
+  runs (79.2–82.1 for the same binary).
+
+16.2 is the fastest version, and the compatibility patches cost nothing.
+
+## R5000 against R10000, same binaries
+
+The test package `sgi-cpubench-20261213` (`quick`, all programs at `-O2`)
+on o2r5k, as a fraction of the R10000 (above 1.00 = the R5000 is faster):
+
+| program | gcc 9.2 | gcc 15 | gcc 15 LTO | clang | MIPSpro |
+| --- | --- | --- | --- | --- | --- |
+| lame (wall s) | 63.1 s, 0.59× | 63.7 s, 0.59× | 63.8 s, 0.58× | 79.4 s, 0.44× | 68.0 s, 0.54× |
+| kernels (CPU s) | 5.56 s, 0.79× | 5.89 s, 0.75× | 5.83 s, 0.76× | 6.80 s, 0.69× | 5.59 s, 0.69× |
+| dhrystone | 247, 0.98× | 247, 0.96× | 247, 0.95× | 169, 0.98× | 200, 0.80× |
+| whetstone | 124, 0.53× | 141, 0.47× | 141, 0.47× | 129, 0.48× | 133, 0.47× |
+| linpack | 25.9, 0.31× | 24.3, 0.31× | 24.7, 0.31× | 22.9, 0.33× | 25.7, 0.32× |
+| stream triad | 72.7, 0.97× | 73.8, 0.98× | 73.8, 0.98× | 71.6, 1.03× | 81.4, 1.08× |
+
+- Integer code that fits in L1 runs at the same speed on both CPUs.
+- Floating point is where the R10000 pulls ahead (whetstone ~0.5×, linpack
+  ~0.31×).
+- The R5000's L2 reads only 120–170 MB/s, against ~1150 MB/s on the R10000;
+  main memory is the same on both (71–91 MB/s read).
+- clang's lame is the fastest on the R10000 (35.0 s) and the slowest on the
+  R5000 (79.4 s): its code needs the out-of-order core more than GCC's does.
+
+## Why MIPSpro's matmul is 2× faster
+
+From `flag_tuning_r5k/matmul_analysis/` (R5000, tuned flags): 80 calls × 64³ =
+21 M multiply-adds take ~5.8 cycles each with GCC and ~2.5 with MIPSpro
+(0.61 s against 0.26 s).
+
+- **GCC** unrolls the k loop 8×, but the eight `madd.d` form one serial
+  dependency chain on the accumulator `s`, each with two loads, and `b` is
+  walked down a column. The loop is bound by the `madd` latency and by misses on
+  `b`. Interchange and unroll-and-jam (both on at `-O3`) give up because the
+  nest is not perfect: `s = 0.0` comes before the k loop and `c[i][j] = s` after
+  it (`-fopt-info`: "Guard edge … is not around the loop").
+- **MIPSpro's loop-nest optimiser** (seen with `-CLIST:=ON`):
+  1. turns `s` into `c[i][j]` (scalar expansion), which makes the nest perfect;
+  2. tiles j by 24 and k by 30, so the part of `b` in use stays in L1;
+  3. unrolls and jams i and j 4×4: 16 independent accumulators, 8 loads per
+     16 multiply-adds.
+
+  Each `c[i][j]` still sums its products in the same k order, so this is legal
+  under strict IEEE and the checksum is unchanged.
+- **Other compilers:** GCC 15.2 keeps the serial chain even when the nest is
+  rewritten as a perfect one; with Graphite it reports "loop nest optimized"
+  but the code stays the same. GCC 14.3 on x86-64 vectorises the outer j loop
+  (no tiling), which MIPS cannot do for doubles. clang 18 only unrolls the inner
+  loop 4× and refuses interchange and unroll-and-jam even when forced.
+  MIPSpro's optimiser lives on as Open64.
+
+## Sources
+
+The measurements were made in two sibling projects of this workspace. Paths
+are relative to each project.
+
+**SGI_O2_Install** (the O2 installation and measurement log; not public):
+
+- `doc/quick_manual/cpu_benchmark.md`: the full write-up (suite on the R10000,
+  R5000 comparison, R10000 and R5000 flag tuning).
+- `o2_logs/sgi_benchmark/flag_tuning/`: R10000 MIPS III tuning (2026-12-13),
+  `analysis.md`, `build.sh`.
+- `o2_logs/sgi_benchmark/flag_tuning_r5k/`: R5000 tuning (2026-12-14),
+  `README.md`, `RESULTS_DETAILED.md`, `round1/`, `round2/`,
+  `round3_mipspro_feedback/`, `matmul_analysis/`, `scripts/` (build, run and
+  PGO scripts).
+- `o2_logs/sgi_benchmark/flag_tuning_universal/`: the universal flag set and
+  the GCC 9.2 comparison, `README.md`, `res_r5k/`, `res_r10k/`, `res2_r10k/`,
+  `res3_r10k/`, `res4_r10k/`, `scripts/`.
+- `o2_logs/sgi_benchmark/o2-r10k/`, `o2-r10k-fix/`, `r5k-20261214/`: the raw
+  suite runs.
+- `o2_logs/gcc16_irix_compat/`: the GCC version comparison and the IRIX
+  compatibility tests (2026-12-16), `README.md`, `speed/res_r10k.md` (run 1),
+  `speed/res2_r10k.md` (run 2), build scripts.
+- `HANDOFF.md`: state of the unfinished universal tuning.
+
+**SGI_Benchmark** (`../SGI_Benchmark` from this repository):
+
+- `CLAUDE.md`, "Measured facts about the compilers": the R5000 kernels, the
+  `-O3`/unroll finding, the emulator warning.
+- `gcc92_bug.md`: the `lwxc1` defect (PR target/78176), its scope in GCC 15,
+  and the reproducer `bugs/lwxc1/`.
+- `vocab/gcc.mk`, `compilers/gcc15-n32.mk`: the level definitions and the C
+  dialect findings (`gnu23`, strict ISO).
+- `PORTING.md` §0b.8: the dead-code fixes in dhrystone, whetstone and kernels.

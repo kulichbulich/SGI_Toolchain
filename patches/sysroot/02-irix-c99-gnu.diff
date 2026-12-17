@@ -1,0 +1,190 @@
+diff -ru a/usr/include/complex.h b/usr/include/complex.h
+--- a/usr/include/complex.h	2025-05-12 05:59:35.000000000 +0200
++++ b/usr/include/complex.h	2026-12-16 23:14:43.889317629 +0100
+@@ -8,12 +8,24 @@
+ #include <sgidefs.h>
+ #include <standards.h>
+ 
++#ifdef __cplusplus
++extern "C" {      /* SGI_Toolchain sysroot fix */
++#endif
++
++#if defined(__GNUC__)
++/* GCC has neither MIPSpro's __I__ nor imaginary types; I is _Complex_I
++ * (SGI_Toolchain sysroot fix). */
++#define complex _Complex
++#define _Complex_I (__extension__ 1.0iF)
++#define I _Complex_I
++#else
+ #define complex _Complex
+ #define _Complex_I ((float _Complex) (__I__))
+ #define imaginary _Imaginary
+ // #define _Imaginary_I ((float _Imaginary) 1)
+ #define _Imaginary_I __I__
+ #define I _Imaginary_I
++#endif /* __GNUC__ */
+ 
+ /* C99: 7.3.5.1 */
+ extern double complex      cacos   (double complex);
+@@ -306,6 +318,10 @@
+ #endif /* 0 */
+ #endif /* __MATH_HAS_NO_SIDE_EFFECTS */
+ #endif /* _NO_XOPEN4 */
++#ifdef __cplusplus
++}
++#endif
++
+ #endif /* __c99 */
+ 
+ #endif /* __COMPLEX_H__ */
+diff -ru a/usr/include/fenv.h b/usr/include/fenv.h
+--- a/usr/include/fenv.h	2025-05-12 05:59:35.000000000 +0200
++++ b/usr/include/fenv.h	2026-12-16 23:14:43.889270120 +0100
+@@ -5,6 +5,10 @@
+ #error This header file is to be used only for c99 mode compilations
+ #else
+ 
++#ifdef __cplusplus
++extern "C" {      /* SGI_Toolchain sysroot fix */
++#endif
++
+ /* C99: 7.6 3/4 : Floating-point environment data types */
+ 
+ /* WARNING: do not change fenv_t.
+@@ -40,10 +44,12 @@
+ 
+ /* C99: 7.6.2   : Floating-point exceptions */
+ 
++#if !defined(__GNUC__)   /* GCC: int-returning wrappers at the end */
+ extern void feclearexcept(int excepts);
+ extern void fegetexceptflag(fexcept_t *flagp, int excepts);
+ extern void feraiseexcept(int excepts);
+ extern void fesetexceptflag(const fexcept_t *flagp, int excepts);
++#endif
+ extern int  fetestexcept(int excepts);
+ #pragma optional feclearexcept
+ #pragma optional fegetexceptflag
+@@ -60,15 +66,52 @@
+ 
+ /* C99: 7.6.4   : Environment */
+ 
+-extern void fegetenv(fenv_t *envp);
+ extern int  feholdexcept(fenv_t *envp);
++#if !defined(__GNUC__)   /* GCC: int-returning wrappers at the end */
++extern void fegetenv(fenv_t *envp);
+ extern void fesetenv(const fenv_t *envp);
+ extern void feupdateenv(const fenv_t *envp);
++#endif
+ #pragma optional fegetenv
+ #pragma optional feholdexcept
+ #pragma optional fesetenv
+ #pragma optional feupdateenv
+ 
++#if defined(__GNUC__)
++/* IRIX libm implements the first C99 interface, in which these five return
++ * void; C99 TC1 and C11 return int (0 on success).  Give the current
++ * interface with inline wrappers around the libm entry points
++ * (SGI_Toolchain sysroot fix). */
++extern void __irix_feclearexcept(int) __asm__("feclearexcept");
++extern void __irix_fegetexceptflag(fexcept_t *, int) __asm__("fegetexceptflag");
++extern void __irix_feraiseexcept(int) __asm__("feraiseexcept");
++extern void __irix_fesetexceptflag(const fexcept_t *, int) __asm__("fesetexceptflag");
++extern void __irix_fegetenv(fenv_t *) __asm__("fegetenv");
++extern void __irix_fesetenv(const fenv_t *) __asm__("fesetenv");
++extern void __irix_feupdateenv(const fenv_t *) __asm__("feupdateenv");
++#define __IRIX_FENV_INLINE \
++    extern __inline__ __attribute__((__gnu_inline__, __always_inline__))
++__IRIX_FENV_INLINE int feclearexcept(int __e)
++    { __irix_feclearexcept(__e); return 0; }
++__IRIX_FENV_INLINE int fegetexceptflag(fexcept_t *__f, int __e)
++    { __irix_fegetexceptflag(__f, __e); return 0; }
++__IRIX_FENV_INLINE int feraiseexcept(int __e)
++    { __irix_feraiseexcept(__e); return 0; }
++__IRIX_FENV_INLINE int fesetexceptflag(const fexcept_t *__f, int __e)
++    { __irix_fesetexceptflag(__f, __e); return 0; }
++__IRIX_FENV_INLINE int fegetenv(fenv_t *__f)
++    { __irix_fegetenv(__f); return 0; }
++__IRIX_FENV_INLINE int fesetenv(const fenv_t *__f)
++    { __irix_fesetenv(__f); return 0; }
++__IRIX_FENV_INLINE int feupdateenv(const fenv_t *__f)
++    { __irix_feupdateenv(__f); return 0; }
++#undef __IRIX_FENV_INLINE
++#endif /* __GNUC__ */
++
++#ifdef __cplusplus
++}
++#endif
++
+ #endif /* __c99 */
+ 
+ #endif /* __FENV_H__ */
+diff -ru a/usr/include/internal/math_core.h b/usr/include/internal/math_core.h
+--- a/usr/include/internal/math_core.h	2025-05-11 17:59:47.000000000 +0200
++++ b/usr/include/internal/math_core.h	2026-12-16 23:14:21.441023203 +0100
+@@ -188,12 +188,24 @@
+ extern int _signbitf(float);
+ extern int _signbitl(long double);
+ 
++#if defined(__GNUC__)
++/* GCC has no __generic; its type-generic builtins do the same inline
++ * (SGI_Toolchain sysroot fix). */
++#define fpclassify(x) __builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, \
++                                           FP_SUBNORMAL, FP_ZERO, x)
++#define isfinite(x)   __builtin_isfinite(x)
++#define isinf(x)      __builtin_isinf(x)
++#define isnan(x)      __builtin_isnan(x)
++#define isnormal(x)   __builtin_isnormal(x)
++#define signbit(x)    __builtin_signbit(x)
++#else
+ #define fpclassify(x) __generic(x,,, _fpclassify, _fpclassifyf, _fpclassifyl,,,)(x)
+ #define isfinite(x)   __generic(x,,, _isfinite,   _isfinitef,   _isfinitel,,,)(x)
+ #define isinf(x)      __generic(x,,, _isinf,      _isinff,      _isinfl,,,)(x)
+ #define isnan(x)      __generic(x,,, _isnan,      _isnanf,      _isnanl,,,)(x)
+ #define isnormal(x)   __generic(x,,, _isnormal,   _isnormalf,   _isnormall,,,)(x)
+ #define signbit(x)    __generic(x,,, _signbit,    _signbitf,    _signbitl,,,)(x)
++#endif /* __GNUC__ */
+ 
+ #pragma optional _fpclassify
+ #pragma optional _fpclassifyf
+@@ -1178,12 +1190,22 @@
+ extern int _isunorderedf(float, float);
+ extern int _isunorderedl(long double, long double);
+ 
++#if defined(__GNUC__)
++/* See fpclassify above (SGI_Toolchain sysroot fix). */
++#define isgreater(x,y)      __builtin_isgreater(x, y)
++#define isgreaterequal(x,y) __builtin_isgreaterequal(x, y)
++#define isless(x,y)         __builtin_isless(x, y)
++#define islessequal(x,y)    __builtin_islessequal(x, y)
++#define islessgreater(x,y)  __builtin_islessgreater(x, y)
++#define isunordered(x,y)    __builtin_isunordered(x, y)
++#else
+ #define isgreater(x,y)      __generic(x,y,, _isgreater, _isgreaterf, _isgreaterl,,,)(x,y)
+ #define isgreaterequal(x,y) __generic(x,y,, _isgreaterequal, _isgreaterequalf, _isgreaterequall,,,)(x,y)
+ #define isless(x,y)         __generic(x,y,, _isless, _islessf, _islessl,,,)(x,y)
+ #define islessequal(x,y)    __generic(x,y,, _islessequal, _islessequalf, _islessequall,,,)(x,y)
+ #define islessgreater(x,y)  __generic(x,y,, _islessgreater, _islessgreaterf, _islessgreaterl,,,)(x,y)
+ #define isunordered(x,y)    __generic(x,y,, _isunordered, _isunorderedf, _isunorderedl,,,)(x,y)
++#endif /* __GNUC__ */
+ 
+ #pragma optional _isgreater
+ #pragma optional _isgreaterf
+diff -ru a/usr/include/internal/stdlib_core.h b/usr/include/internal/stdlib_core.h
+--- a/usr/include/internal/stdlib_core.h	2025-05-11 17:54:32.000000000 +0200
++++ b/usr/include/internal/stdlib_core.h	2026-12-16 23:14:21.441076834 +0100
+@@ -227,7 +227,15 @@
+ #endif
+ 
+ #if defined(__c99)
++#if defined(__GNUC__)
++/* IRIX libc has no _Exit; C99 defines it as what _exit does
++ * (SGI_Toolchain sysroot fix). */
++extern void _exit(int) __attribute__((__noreturn__));
++extern __inline__ __attribute__((__gnu_inline__, __always_inline__, __noreturn__))
++void _Exit(int __status) { _exit(__status); }
++#else
+ extern void _Exit(int);
++#endif /* __GNUC__ */
+ #endif /* __c99 */
+ 
+ extern char *getenv(const char *);

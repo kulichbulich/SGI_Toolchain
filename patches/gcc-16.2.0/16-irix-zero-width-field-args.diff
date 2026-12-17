@@ -1,0 +1,23 @@
+diff --git a/gcc/config/mips/mips.cc b/gcc/config/mips/mips.cc
+index 314ffc4c3..8ec329ced 100644
+--- a/gcc/config/mips/mips.cc
++++ b/gcc/config/mips/mips.cc
+@@ -6333,6 +6333,18 @@ mips_function_arg (cumulative_args_t cum_v, const function_arg_info &arg)
+ 		  if (TREE_CODE (field) != FIELD_DECL)
+ 		    continue;
+ 
++		  /* MIPSpro, the IRIX system compiler, does not skip
++		     zero-width fields: a 64-bit chunk that starts with
++		     one goes in a GPR (GCC 11 and earlier did the same
++		     for C).  GCC 12 changed this (PR target/102024);
++		     keep the IRIX ABI.  */
++		  if (TARGET_IRIX6)
++		    {
++		      if (int_bit_position (field) >= bitpos)
++			break;
++		      continue;
++		    }
++
+ 		  /* Ignore zero-width fields.  And, if the ignored
+ 		     field is not a C++ zero-width bit-field, it may be
+ 		     an ABI change.  */

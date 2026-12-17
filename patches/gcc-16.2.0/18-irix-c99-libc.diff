@@ -1,0 +1,145 @@
+diff --git a/gcc/builtins.cc b/gcc/builtins.cc
+index 692e20088..255dc5545 100644
+--- a/gcc/builtins.cc
++++ b/gcc/builtins.cc
+@@ -2733,6 +2733,46 @@ expand_builtin_cexpi (tree exp, rtx target)
+       /* Compute into op1 and op2.  */
+       expand_twoval_unop (sincos_optab, op0, op2, op1, 0);
+     }
++#ifdef CEXPI_LIBFUNC_NAME
++  /* A C library routine that returns cos (ARG) + i sin (ARG) as a complex
++     value, exact only for |ARG| < 2**CEXPI_LIBFUNC_LIMIT (MODE): call it
++     inside that range and NaNs, separate cos and sin outside.  */
++  else if (CEXPI_LIBFUNC_NAME (mode) != NULL
++	   && mathfn_built_in (type, BUILT_IN_SIN) != NULL_TREE
++	   && mathfn_built_in (type, BUILT_IN_COS) != NULL_TREE)
++    {
++      tree ctype = build_complex_type (type);
++      tree fntype = build_function_type_list (ctype, type, NULL_TREE);
++      tree cis = build_fn_decl (CEXPI_LIBFUNC_NAME (mode), fntype);
++      tree sinfn = mathfn_built_in (type, BUILT_IN_SIN);
++      tree cosfn = mathfn_built_in (type, BUILT_IN_COS);
++      tree x = builtin_save_expr (arg);
++      REAL_VALUE_TYPE lim;
++      tree cond, fast, slow;
++
++      real_ldexp (&lim, &dconst1, CEXPI_LIBFUNC_LIMIT (mode));
++      /* Unordered, so a NaN takes the fast path without raising invalid.  */
++      cond = build2_loc (loc, UNLT_EXPR, boolean_type_node,
++			 build1_loc (loc, ABS_EXPR, type, x),
++			 build_real (type, lim));
++      fast = build_call_nary (ctype, build1 (ADDR_EXPR,
++					     build_pointer_type (fntype), cis),
++			      1, x);
++      slow = build2_loc (loc, COMPLEX_EXPR, ctype,
++			 build_call_nary (type,
++					  build1 (ADDR_EXPR,
++						  build_pointer_type
++						    (TREE_TYPE (cosfn)), cosfn),
++					  1, x),
++			 build_call_nary (type,
++					  build1 (ADDR_EXPR,
++						  build_pointer_type
++						    (TREE_TYPE (sinfn)), sinfn),
++					  1, x));
++      return expand_expr (build3_loc (loc, COND_EXPR, ctype, cond, fast, slow),
++			  target, VOIDmode, EXPAND_NORMAL);
++    }
++#endif
+   else if (targetm.libc_has_function (function_sincos, type))
+     {
+       tree call, fn = NULL_TREE;
+diff --git a/gcc/config/mips/iris.h b/gcc/config/mips/iris.h
+index 55e18d1e6..88e5c4fd2 100644
+--- a/gcc/config/mips/iris.h
++++ b/gcc/config/mips/iris.h
+@@ -160,6 +160,14 @@ along with GCC; see the file COPYING3.  If not see
+ 	  builtin_define ("__EXTENSIONS__");			\
+ 	  builtin_define ("_SGI_SOURCE");			\
+ 	}							\
++								\
++      /* IRIX 6.5.18 and later guard their ISO C99 declarations	\
++	 (round, strtof, fpclassify, complex.h ...) with __c99,	\
++	 which MIPSpro defines for -c99.  Define it for C99 and	\
++	 later, and for C++, whose library needs them (GCC 4.7	\
++	 did the same).  */					\
++      if (TARGET_IRIX6 && (flag_isoc99 || c_dialect_cxx ()))	\
++	builtin_define ("__c99");				\
+     }								\
+   while (0)
+ 
+diff --git a/gcc/config/mips/iris6.h b/gcc/config/mips/iris6.h
+index bcddea7b5..421d1655c 100644
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -198,5 +198,21 @@ along with GCC; see the file COPYING3.  If not see
+    libstdc++ defines it (_GLIBCXX_DYNAMIC_CAST_ASM_NAME in os_defines.h).  */
+ #define DYNAMIC_CAST_ASM_NAME "__gxx_dynamic_cast"
+ 
++/* C99 functions for n32/n64 (mips_irix_libc_has_function).  */
++#undef TARGET_LIBC_HAS_FUNCTION
++#define TARGET_LIBC_HAS_FUNCTION mips_irix_libc_has_function
++
++/* n32/n64 libm's __rcis and __dcis return cos (x) + i sin (x) as a complex
++   value; MIPSpro calls them for a sin/cos pair of one argument.  On an
++   R10000 __dcis takes about half the time of sin plus cos.  They give the
++   bits of sinf/cosf and sin/cos only for |x| < 2^22 and 2^50 (beyond, 1-ulp
++   differences and then 0 + 0i, also for infinities), so builtins.cc calls
++   them only inside those limits.  */
++#define CEXPI_LIBFUNC_NAME(MODE) \
++  (TARGET_OLDABI ? (const char *) 0 \
++   : (MODE) == SFmode ? "__rcis" \
++   : (MODE) == DFmode ? "__dcis" : (const char *) 0)
++#define CEXPI_LIBFUNC_LIMIT(MODE) ((MODE) == SFmode ? 22 : 50)
++
+ #undef SUBTARGET_CPP_SPEC
+ #define SUBTARGET_CPP_SPEC "%{pthread:-D_REENTRANT}"
+diff --git a/gcc/config/mips/mips-protos.h b/gcc/config/mips/mips-protos.h
+index 472baac8f..befc8e7c8 100644
+--- a/gcc/config/mips/mips-protos.h
++++ b/gcc/config/mips/mips-protos.h
+@@ -258,6 +258,7 @@ extern HOST_WIDE_INT mips_debugger_offset (rtx, HOST_WIDE_INT);
+ extern void mips_push_asm_switch (struct mips_asm_switch *);
+ extern void mips_pop_asm_switch (struct mips_asm_switch *);
+ extern void mips_output_external (FILE *, tree, const char *);
++extern bool mips_irix_libc_has_function (enum function_class, tree);
+ extern void mips_output_ascii (FILE *, const char *, size_t);
+ extern const char *mips_output_tls_reloc_directive (rtx *);
+ extern void mips_output_aligned_decl_common (FILE *, tree, const char *,
+diff --git a/gcc/config/mips/mips.cc b/gcc/config/mips/mips.cc
+index 8ec329ced..e0ad03f49 100644
+--- a/gcc/config/mips/mips.cc
++++ b/gcc/config/mips/mips.cc
+@@ -14008,6 +14008,32 @@ mips_autovectorize_vector_modes (vector_modes *modes, bool)
+ 
+ static GTY (()) rtx speculation_barrier_libfunc;
+ 
++#if TARGET_IRIX6
++/* Implement TARGET_LIBC_HAS_FUNCTION for IRIX 6.5.  The n32 and n64
++   libc and libm have the C99 functions (elfos.h assumed none); the o32
++   libraries in /usr/lib predate C99.
++
++   A sin/cos pair of one argument becomes a cexpi call when the complex
++   functions exist.  For float and double that expands to libm's __rcis and
++   __dcis (CEXPI_LIBFUNC_NAME); for long double it would become cexpl,
++   about 15 % slower than sinl plus cosl on an R10000 (libm's __qcis is no
++   faster than the pair), so claim no complex functions there.  libm's
++   sincos and sincosf are not used: like __dcis they return 0 for
++   |x| >= 2^50 and for infinities.  */
++
++bool
++mips_irix_libc_has_function (enum function_class fn_class, tree type)
++{
++  if (TARGET_OLDABI)
++    return no_c99_libc_has_function (fn_class, type);
++  if (fn_class == function_c99_math_complex
++      && type != NULL_TREE
++      && TYPE_MODE (type) == TFmode)
++    return false;
++  return default_libc_has_function (fn_class, type);
++}
++#endif
++
+ /* Implement TARGET_INIT_LIBFUNCS.  */
+ 
+ static void

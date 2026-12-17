@@ -1,0 +1,81 @@
+diff --git a/gcc/config/mips/iris6.h b/gcc/config/mips/iris6.h
+index 95eea9c9a..bcddea7b5 100644
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -191,5 +191,12 @@ along with GCC; see the file COPYING3.  If not see
+ /* IRIX libc's __q_eq, __q_lt ... return 1 for true, 0 for false.  */
+ #define FLOAT_LIB_COMPARE_RETURNS_BOOL(MODE, COMPARISON) ((MODE) == TFmode)
+ 
++/* MIPSpro's C++ runtime (libC.so.2) exports an incompatible __dynamic_cast,
++   and IRIX rld ignores symbol versions: a GNU C++ program that loads libC.so
++   (libGLU, libtiff via libCio, ...) ran MIPSpro's from libstdc++'s callers or
++   the other way round, and died with a bus error.  Use a name of our own;
++   libstdc++ defines it (_GLIBCXX_DYNAMIC_CAST_ASM_NAME in os_defines.h).  */
++#define DYNAMIC_CAST_ASM_NAME "__gxx_dynamic_cast"
++
+ #undef SUBTARGET_CPP_SPEC
+ #define SUBTARGET_CPP_SPEC "%{pthread:-D_REENTRANT}"
+diff --git a/gcc/cp/rtti.cc b/gcc/cp/rtti.cc
+index 7e6fa5193..edf35620a 100644
+--- a/gcc/cp/rtti.cc
++++ b/gcc/cp/rtti.cc
+@@ -787,6 +787,13 @@ build_dynamic_cast_1 (location_t loc, tree type, tree expr,
+ 			       NULL_TREE));
+ 	      dcast_fn = (build_library_fn_ptr
+ 			  (fn_name, fn_type, ECF_LEAF | ECF_PURE | ECF_NOTHROW));
++#ifdef DYNAMIC_CAST_ASM_NAME
++	      /* The target's own C++ runtime exports an incompatible
++		 __dynamic_cast; keep the C++ name (constexpr.cc looks for it)
++		 but call the GNU runtime under its own assembler name.  */
++	      SET_DECL_ASSEMBLER_NAME (dcast_fn,
++				       get_identifier (DYNAMIC_CAST_ASM_NAME));
++#endif
+ 	      /* As with __cxa_atexit in get_atexit_node.  */
+ 	      DECL_CONTEXT (dcast_fn) = FROB_CONTEXT (current_namespace);
+ 	      DECL_SOURCE_LOCATION (dcast_fn) = BUILTINS_LOCATION;
+diff --git a/libstdc++-v3/config/abi/pre/gnu.ver b/libstdc++-v3/config/abi/pre/gnu.ver
+index 029f871d0..be9f162ff 100644
+--- a/libstdc++-v3/config/abi/pre/gnu.ver
++++ b/libstdc++-v3/config/abi/pre/gnu.ver
+@@ -2672,6 +2672,7 @@ CXXABI_1.3 {
+     __gxx_personality_sj0;
+     __gxx_personality_seh0;
+     __dynamic_cast;
++    __gxx_dynamic_cast;
+ 
+     # *_type_info classes, ctor and dtor
+     _ZN10__cxxabiv117__array_type_info*;
+diff --git a/libstdc++-v3/config/os/irix/irix5.2/os_defines.h b/libstdc++-v3/config/os/irix/irix5.2/os_defines.h
+index 8769a752d..ba4304b90 100644
+--- a/libstdc++-v3/config/os/irix/irix5.2/os_defines.h
++++ b/libstdc++-v3/config/os/irix/irix5.2/os_defines.h
+@@ -42,5 +42,11 @@
+ // GCC does not use thunks on IRIX. 
+ #define _G_USING_THUNKS 0
+ 
++// MIPSpro's libC.so.2 exports its own, incompatible __dynamic_cast and IRIX
++// rld ignores symbol versions, so the first library loaded wins for both
++// C++ runtimes. The compiler calls ours by this name instead
++// (DYNAMIC_CAST_ASM_NAME in gcc/config/mips/iris6.h).
++#define _GLIBCXX_DYNAMIC_CAST_ASM_NAME "__gxx_dynamic_cast"
++
+ #endif
+ 
+diff --git a/libstdc++-v3/libsupc++/cxxabi.h b/libstdc++-v3/libsupc++/cxxabi.h
+index 244b21fc9..62672b252 100644
+--- a/libstdc++-v3/libsupc++/cxxabi.h
++++ b/libstdc++-v3/libsupc++/cxxabi.h
+@@ -602,7 +602,12 @@ namespace __cxxabiv1
+   __dynamic_cast(const void* __src_ptr, // Starting object.
+ 		 const __class_type_info* __src_type, // Static type of object.
+ 		 const __class_type_info* __dst_type, // Desired target type.
+-		 ptrdiff_t __src2dst); // How src and dst are related.
++		 ptrdiff_t __src2dst) // How src and dst are related.
++#ifdef _GLIBCXX_DYNAMIC_CAST_ASM_NAME
++    // Must match DYNAMIC_CAST_ASM_NAME of the compiler (see os_defines.h).
++    __asm__ (_GLIBCXX_DYNAMIC_CAST_ASM_NAME)
++#endif
++    ;
+ 
+ 
+   // Exception handling runtime.

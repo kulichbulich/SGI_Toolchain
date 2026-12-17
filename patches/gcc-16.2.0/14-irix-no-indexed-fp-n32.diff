@@ -1,0 +1,33 @@
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -66,6 +66,30 @@
+ #undef  DWARF_FRAME_RETURN_COLUMN
+ #define DWARF_FRAME_RETURN_COLUMN (FP_REG_LAST + 1)
+ 
++/* PR target/78176.  lwxc1, ldxc1, swxc1 and sdxc1 add their base and index
++   registers in 64 bits.  GCC describes that address as (plus:SI ...) and
++   builds the two halves with 32-bit wrapping arithmetic (addu/subu), so it
++   may split an address into a base and an index that both lie above
++   0x80000000 and rely on the carry out of bit 31 being dropped.  The 64-bit
++   sum then has bits 63..32 set and bit 31 clear, which is not a valid
++   address: the load or store fails with SIGBUS (AdEL).  The n32 stack lies
++   just below 0x80000000, which makes such pairs likely; lame built with
++   -march=mips4 died this way on R5000 and R10000 O2s.  The kernel cannot
++   rule it out: an n32 process needs 64-bit instructions, and MIPS IV CPUs
++   have no PX bit to allow them without 64-bit addressing.
++
++   So make -mno-lxc1-sxc1 the default whenever pointers are 32 bits wide
++   (n32 and o32).  n64 keeps the instructions, because there the address
++   really is a 64-bit sum.  An explicit -mlxc1-sxc1 still enables them.  */
++#undef SUBTARGET_OVERRIDE_OPTIONS
++#define SUBTARGET_OVERRIDE_OPTIONS					\
++  do									\
++    {									\
++      if (mips_abi != ABI_64 && !OPTION_SET_P (mips_lxc1_sxc1))	\
++	mips_lxc1_sxc1 = 0;						\
++    }									\
++  while (0)
++
+ /*
+ #undef MACHINE_TYPE
+ #define MACHINE_TYPE "SGI running IRIX 6.x"

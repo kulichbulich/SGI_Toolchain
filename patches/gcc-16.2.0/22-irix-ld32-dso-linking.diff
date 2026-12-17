@@ -1,0 +1,19 @@
+diff --git a/gcc/config/mips/iris.h b/gcc/config/mips/iris.h
+index 88e5c4fd2..410455766 100644
+--- a/gcc/config/mips/iris.h
++++ b/gcc/config/mips/iris.h
+@@ -181,7 +181,13 @@ along with GCC; see the file COPYING3.  If not see
+ #define FINI_SECTION_ASM_OP "\t.section\t.gcc_fini,\"ax\",@progbits"
+ 
+ #ifdef IRIX_USING_GNU_LD
+-#define IRIX_NO_UNRESOLVED ""
++/* Link executables like IRIX ld, which also resolves symbols from the
++   libraries that the named shared libraries need, and does not report
++   undefined symbols left in shared libraries.  IRIX OpenGL programs link
++   with -lGL alone: the gl* functions are in libGLcore.so, which libGL.so
++   needs, and libGLcore.so refers to gl_INTERPRET_END, which only the
++   graphics driver loaded at run time defines.  */
++#define IRIX_NO_UNRESOLVED "--allow-shlib-undefined --copy-dt-needed-entries"
+ #else
+ #define IRIX_NO_UNRESOLVED "-no_unresolved"
+ #endif

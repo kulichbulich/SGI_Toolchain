@@ -10,8 +10,8 @@ TARGET_TRIPLET=mips-sgi-irix6n32
 SYSROOT_FILE=files/irix65-dev.tar.xz
 
 PKG_RELEASE=1
-PKG_NAME=irix-gcc-15.2.0-n32
-PKGVERSION="SGI_Toolchain 15.2.0-${PKG_RELEASE} LTO"
+PKG_NAME=irix-gcc-16.2.0-n32
+PKGVERSION="SGI_Toolchain 16.2.0-${PKG_RELEASE} LTO"
 
 # --- binutils ----------------------------------------------------------------
 # 2.23.2, not pdaxrom's 2.20.1: GCC needs GNU ld >= 2.21 for the LTO linker
@@ -26,10 +26,10 @@ BINUTILS_TARBALL=binutils-${BINUTILS_VERSION}.tar.gz
 BINUTILS_CONF_OPTS="--enable-plugins --enable-multilib --disable-nls --disable-werror"
 
 # --- gcc ---------------------------------------------------------------------
-GCC_VERSION=15.2.0
+GCC_VERSION=16.2.0
 GCC_TARBALL=gcc-${GCC_VERSION}.tar.xz
 # Libraries GCC builds in-tree (versions pinned by contrib/download_prerequisites).
-GCC_PREREQS="gmp-6.2.1.tar.bz2 mpfr-4.1.0.tar.bz2 mpc-1.2.1.tar.gz isl-0.24.tar.bz2"
+GCC_PREREQS="gmp-6.3.0.tar.bz2 mpfr-4.2.2.tar.bz2 mpc-1.3.1.tar.gz isl-0.24.tar.bz2"
 # --without-zstd: LTO bytecode is compressed with the bundled zlib, so lto1
 # does not depend on the host's libzstd.
 GCC_CONF_OPTS="--enable-languages=c,c++,lto --enable-lto --enable-multilib --disable-nls --disable-libssp --disable-werror --without-zstd"

@@ -30,8 +30,14 @@ bad() { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
 # expect <description> <command...>: pass if the command succeeds
 expect() { local d=$1; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }
 
-rm -rf "$OUT"
-mkdir -p "$OUT/lib32" "$OUT/work"
+# MIPS IV output goes to the sibling directory $M4, never into $OUT: $OUT is
+# copied to the R4400 emulator, which cannot execute MIPS IV. n64 defaults to
+# -mips4 (iris6.h), and tests/pr78176 is MIPS IV on purpose.
+M4=$OUT.mips4
+rm -rf "$OUT" "$M4"
+mkdir -p "$OUT/lib32" "$OUT/work" "$M4"
+OUT=$(cd "$OUT" && pwd -P)
+M4=$(cd "$M4" && pwd -P)
 W=$OUT/work
 
 echo "toolchain: $PREFIX"
@@ -62,16 +68,19 @@ expect "linker plugin is used (-plugin liblto_plugin.so)" \
 
 # --- C, every ABI -----------------------------------------------------------------
 echo "C:"
+out() {     # out <name>: where a test binary goes (*.n64 is MIPS IV)
+    case $1 in *.n64) echo "$M4/$1" ;; *) echo "$OUT/$1" ;; esac
+}
 build() {   # build <name> <compiler> <flags...>
     local name=$1 cc=$2; shift 2
-    if "$cc" "$@" -o "$OUT/$name" >"$W/$name.log" 2>&1; then
+    if "$cc" "$@" -o "$(out "$name")" >"$W/$name.log" 2>&1; then
         ok "build $name"
     else
         bad "build $name"; sed 's/^/        /' "$W/$name.log" | head -20
     fi
 }
 elf_has() {  # elf_has <file> <regex>: readelf -h matches
-    "$PREFIX/bin/$T-readelf" -h "$OUT/$1" 2>/dev/null | grep -Eq "$2"
+    "$PREFIX/bin/$T-readelf" -h "$(out "$1")" 2>/dev/null | grep -Eq "$2"
 }
 build hello-c.n32 "$CC" -O2 "$TESTS/hello.c" -lm
 expect "hello-c.n32 is ELF32 big-endian MIPS EXEC" \
@@ -148,11 +157,93 @@ expect "-g -g0 produces no debug info" \
     bash -c "'$CC' -g -O2 -g0 -c '$TESTS/hello.c' -o '$W/g0.o' &&
              ! '$PREFIX/bin/$T-readelf' -S '$W/g0.o' | grep -q debug_info"
 
+# --- indexed FP loads (PR target/78176) -------------------------------------------
+# With 32-bit pointers, lwxc1/ldxc1/swxc1/sdxc1 can fault on addresses GCC
+# built with wrapping 32-bit arithmetic; patch 14 makes -mno-lxc1-sxc1 the
+# default for n32 and o32. MIPS IV code, so everything goes to $M4.
+echo "indexed FP loads (PR 78176):"
+nidx() {    # nidx <file>: number of indexed FP loads/stores in its code
+    "$PREFIX/bin/$T-objdump" -d "$1" 2>/dev/null | grep -cE '[[:space:]][ls][wd]xc1[[:space:]]'
+}
+# idx <name> <flags...>: number of indexed FP accesses, or "error"
+idx() {
+    local name=$1; shift
+    if "$CC" -std=gnu17 -march=mips4 "$@" "$TESTS/pr78176/indexed.c" \
+            -o "$M4/$name" >"$M4/$name.log" 2>&1; then
+        nidx "$M4/$name"
+    else
+        echo error
+    fi
+}
+n=$(idx n32.o -c -O2 -mabi=n32)
+expect "n32 -march=mips4: no indexed FP loads/stores by default ($n)" test "$n" = 0
+n=$(idx o32.o -c -O2 -mabi=32)
+expect "o32 -march=mips4: no indexed FP loads/stores by default ($n)" test "$n" = 0
+n=$(idx lto.n32 -O3 -funroll-loops -flto)
+expect "n32 -march=mips4 -O3 -flto program: none after the LTO link ($n)" test "$n" = 0
+n=$(idx n32-on.o -c -O2 -mabi=n32 -mlxc1-sxc1)
+expect "n32 -march=mips4 -mlxc1-sxc1: the switch still enables them ($n)" test "$n" -gt 0
+n=$(idx n64.o -c -O2 -mabi=64)
+expect "n64 -march=mips4: keeps them, pointers are 64-bit ($n)" test "$n" -gt 0
+expect "n32 -march=mips4 predefines __mips_no_lxc1_sxc1" \
+    bash -c "'$CC' -march=mips4 -dM -E - </dev/null | grep -q __mips_no_lxc1_sxc1"
+
+# --- IRIX compatibility -----------------------------------------------------------
+# long double = IRIX double-double through libc's __q_* (patch 15), MIPSpro's
+# argument passing after zero-width fields (16), __gxx_dynamic_cast (17), the
+# C99 library and __dcis/__rcis (18), libstdc++ (19-21), OpenGL links (22),
+# IRIX headers for GCC (patches/sysroot). The programs run in run-tests.sh.
+echo "IRIX compatibility:"
+CT=$TESTS/compat
+build ldouble.n32 "$CC" -O2 "$CT/ldouble.c" -lm
+build c99.n32 "$CC" -std=c99 -O2 "$CT/c99.c" -lm
+build sincos.n32 "$CC" -O2 "$CT/sincos.c" -lm
+build stream.n32 "$CXX" -O2 "$CT/stream.cpp"
+# --compile-std-module writes gcm.cache/ into the current directory.
+here=$PWD
+cd "$W" && build import-std.n32 "$CXX" -std=c++23 -O2 -fmodules --compile-std-module \
+    "$CT/import_std.cpp"
+cd "$here" || exit 1
+# cs <name> <flags...>: compile C from stdin to $W/<name>.s
+cs() { local n=$1; shift; "$CC" -O2 -xc "$@" -S -o "$W/$n.s" - 2>"$W/$n.log"; }
+expect "long double is IRIX double-double (__LDBL_MANT_DIG__ 106)" \
+    bash -c "'$CC' -dM -E - </dev/null | grep -q '__LDBL_MANT_DIG__ 106'"
+echo 'long double f (long double a, long double b) { return a + b; }' | cs ldadd
+expect "long double a + b calls libc __q_add" grep -q __q_add "$W/ldadd.s"
+expect "__c99 is predefined for -std=c99 and for C++" \
+    bash -c "'$CC' -std=c99 -dM -E - </dev/null | grep -q '__c99 1' &&
+             '$CXX' -dM -E -xc++ - </dev/null | grep -q '__c99 1'"
+pair='#include <math.h>
+void f (double x, double *s, double *c) { *s = sin (x); *c = cos (x); }'
+echo "$pair" | cs cis
+expect "n32 sin+cos pair calls libm __dcis, sin and cos beyond 2^50" \
+    bash -c "grep -q __dcis '$W/cis.s' && grep -qw sin '$W/cis.s' && grep -qw cos '$W/cis.s'"
+echo "$pair" | cs cis32 -mabi=32
+expect "o32 sin+cos pair stays separate (o32 libm has no __dcis)" \
+    bash -c "! grep -q __dcis '$W/cis32.s'"
+# MIPSpro passes b of { double a; int : 0; double b; } in the GPR of its
+# 64-bit chunk ($5); GCC >= 12 moved it to an FPR ($f13, PR 102024).
+echo 'struct s { double a; int : 0; double b; }; double f (struct s x) { return x.b; }' | cs zw
+expect "zero-width field: b is passed in GPR \$5 like MIPSpro" \
+    bash -c "grep -Eq '(dmtc1|sd)[[:space:]]+\\\$5,' '$W/zw.s' && ! grep -q '\\\$f13' '$W/zw.s'"
+"$CXX" -O2 -c "$CT/stream.cpp" -o "$W/stream.o" 2>/dev/null
+expect "dynamic_cast calls __gxx_dynamic_cast, not __dynamic_cast" \
+    bash -c "'$PREFIX/bin/$T-nm' '$W/stream.o' | grep -q ' U __gxx_dynamic_cast' &&
+             ! '$PREFIX/bin/$T-nm' '$W/stream.o' | grep -q ' U __dynamic_cast'"
+expect "libstdc++.so.6 defines __gxx_dynamic_cast, not __dynamic_cast" \
+    bash -c "'$PREFIX/bin/$T-readelf' -W --dyn-syms '$OUT/lib32/libstdc++.so.6' | grep -q ' __gxx_dynamic_cast' &&
+             ! '$PREFIX/bin/$T-readelf' -W --dyn-syms '$OUT/lib32/libstdc++.so.6' | grep -q ' __dynamic_cast'"
+# IRIX programs link OpenGL with -lGL alone (gl* live in libGLcore.so).
+expect "OpenGL program links with -lGL alone, like IRIX ld" \
+    "$CC" -O2 "$CT/gl.c" -o "$W/gl" -lGL
+
 # --- guest runner -----------------------------------------------------------------
 # Expected output comes from the same sources built for the host.
 host_c=$(gcc -O2 "$TESTS/hello.c" -lm -o "$W/host-c" 2>/dev/null && "$W/host-c")
 host_cxx=$(g++ -O2 "$TESTS/hello.cpp" -o "$W/host-cxx" 2>/dev/null && "$W/host-cxx")
 host_lto=$(gcc -O2 "$TESTS/lto/main.c" "$TESTS/lto/kern.c" -o "$W/host-lto" 2>/dev/null && "$W/host-lto")
+host_c99=$(gcc -std=c99 -O2 "$CT/c99.c" -lm -o "$W/host-c99" 2>/dev/null && "$W/host-c99")
+host_stream=$(g++ -O2 "$CT/stream.cpp" -o "$W/host-stream" 2>/dev/null && "$W/host-stream")
 
 cat > "$OUT/run-tests.sh" <<EOF
 #!/bin/sh
@@ -188,12 +279,17 @@ t hello-cxx-static.n32 '$host_cxx'
 t hello-cxx.o32        '$host_cxx'
 t lto.n32              '$host_lto'
 t lto-cxx.n32          '$host_cxx'
+t ldouble.n32          'long double: ok'
+t c99.n32              '$host_c99'
+t sincos.n32           'sincos: ok'
+t stream.n32           '$host_stream'
+t import-std.n32       'import std: 3.75 1.5'
 if [ \$fail = 0 ]; then echo "ALL GUEST TESTS PASSED"; else echo "GUEST TESTS FAILED"; fi
 exit \$fail
 EOF
 chmod +x "$OUT/run-tests.sh"
 # Keep the work directory (logs, objects) only when something failed.
-if test "$fail" -eq 0; then rm -rf "$W"; fi
+if test "$fail" -eq 0; then rm -rf "$W" "$M4"; fi
 
 echo
 echo "host checks: $pass passed, $fail failed"

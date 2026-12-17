@@ -1,0 +1,118 @@
+diff --git a/libstdc++-v3/src/c++23/Makefile.am b/libstdc++-v3/src/c++23/Makefile.am
+index 92691c502..a8122e80d 100644
+--- a/libstdc++-v3/src/c++23/Makefile.am
++++ b/libstdc++-v3/src/c++23/Makefile.am
+@@ -65,7 +65,8 @@ stamp-modules-bits: $(includebits_DATA)
+ all-local: stamp-module-manifest stamp-modules-bits
+ 
+ clean-local:
+-	rm -rf stamp* libstdc++.modules.json std.cc std.compat.cc gcm.cache
++	rm -rf stamp* libstdc++.modules.json std.cc std.compat.cc \
++	  std-empty.cc std.compat-empty.cc gcm.cache
+ 
+ headers =
+ 
+@@ -100,33 +101,36 @@ MODULES_FLAGS = -isystem ${glibcxx_srcdir}/include/backward -fmodules \
+ 	-Wno-unknown-pragmas
+ 
+ # These go into libmodulesconvenience.la and are linked into libstdc++
++# A multilib that cannot compile a module (IRIX o32 lacks most of the C99
++# library) compiles an empty stub instead.  The interface unit itself must
++# stay intact: every multilib installs it into the same includebitsdir.
+ std.lo: std.cc
+ 	if ! $(LTCXXCOMPILE) $(MODULES_FLAGS) -c $< ; then \
+ 	  echo "Cannot compile std module" >&2; \
+ 	  echo "Module initialization function will be missing" >&2; \
+-	  echo > $<.tmp && mv $<.tmp $< && \
+-	  $(LTCXXCOMPILE) $(MODULES_FLAGS) -c $< ; \
++	  echo > std-empty.cc && \
++	  $(LTCXXCOMPILE) $(MODULES_FLAGS) -c std-empty.cc -o $@ ; \
+ 	fi
+ std.o: std.cc
+ 	if ! $(CXXCOMPILE) $(MODULES_FLAGS) -c $< ; then \
+ 	  echo "Cannot compile std module" >&2; \
+ 	  echo "Module initialization function will be missing" >&2; \
+-	  echo > $<.tmp && mv $<.tmp $< && \
+-	  $(CXXCOMPILE) $(MODULES_FLAGS) -c $< ; \
++	  echo > std-empty.cc && \
++	  $(CXXCOMPILE) $(MODULES_FLAGS) -c std-empty.cc -o $@ ; \
+ 	fi
+ std.compat.lo: std.compat.cc std.lo
+ 	if ! $(LTCXXCOMPILE) $(MODULES_FLAGS) -c $< ; then \
+ 	  echo "Cannot compile std.compat module" >&2; \
+ 	  echo "Module initialization function will be missing" >&2; \
+-	  echo > $<.tmp && mv $<.tmp $< && \
+-	  $(LTCXXCOMPILE) $(MODULES_FLAGS) -c $< ; \
++	  echo > std.compat-empty.cc && \
++	  $(LTCXXCOMPILE) $(MODULES_FLAGS) -c std.compat-empty.cc -o $@ ; \
+ 	fi
+ std.compat.o: std.compat.cc std.o
+ 	if ! $(CXXCOMPILE) $(MODULES_FLAGS) -c $< ; then \
+ 	  echo "Cannot compile std.compat module" >&2; \
+ 	  echo "Module initialization function will be missing" >&2; \
+-	  echo > $<.tmp && mv $<.tmp $< && \
+-	  $(CXXCOMPILE) $(MODULES_FLAGS) -c $< ; \
++	  echo > std.compat-empty.cc && \
++	  $(CXXCOMPILE) $(MODULES_FLAGS) -c std.compat-empty.cc -o $@ ; \
+ 	fi
+ 
+ # AM_CXXFLAGS needs to be in each subdirectory so that it can be
+diff --git a/libstdc++-v3/src/c++23/Makefile.in b/libstdc++-v3/src/c++23/Makefile.in
+index ad7feece4..2bedf359d 100644
+--- a/libstdc++-v3/src/c++23/Makefile.in
++++ b/libstdc++-v3/src/c++23/Makefile.in
+@@ -873,7 +873,8 @@ stamp-modules-bits: $(includebits_DATA)
+ all-local: stamp-module-manifest stamp-modules-bits
+ 
+ clean-local:
+-	rm -rf stamp* libstdc++.modules.json std.cc std.compat.cc gcm.cache
++	rm -rf stamp* libstdc++.modules.json std.cc std.compat.cc \
++	  std-empty.cc std.compat-empty.cc gcm.cache
+ 
+ vpath % $(top_srcdir)/src/c++23
+ 
+@@ -884,33 +885,36 @@ print.o: print.cc
+ 	$(CXXCOMPILE) -std=gnu++26 -c $<
+ 
+ # These go into libmodulesconvenience.la and are linked into libstdc++
++# A multilib that cannot compile a module (IRIX o32 lacks most of the C99
++# library) compiles an empty stub instead.  The interface unit itself must
++# stay intact: every multilib installs it into the same includebitsdir.
+ std.lo: std.cc
+ 	if ! $(LTCXXCOMPILE) $(MODULES_FLAGS) -c $< ; then \
+ 	  echo "Cannot compile std module" >&2; \
+ 	  echo "Module initialization function will be missing" >&2; \
+-	  echo > $<.tmp && mv $<.tmp $< && \
+-	  $(LTCXXCOMPILE) $(MODULES_FLAGS) -c $< ; \
++	  echo > std-empty.cc && \
++	  $(LTCXXCOMPILE) $(MODULES_FLAGS) -c std-empty.cc -o $@ ; \
+ 	fi
+ std.o: std.cc
+ 	if ! $(CXXCOMPILE) $(MODULES_FLAGS) -c $< ; then \
+ 	  echo "Cannot compile std module" >&2; \
+ 	  echo "Module initialization function will be missing" >&2; \
+-	  echo > $<.tmp && mv $<.tmp $< && \
+-	  $(CXXCOMPILE) $(MODULES_FLAGS) -c $< ; \
++	  echo > std-empty.cc && \
++	  $(CXXCOMPILE) $(MODULES_FLAGS) -c std-empty.cc -o $@ ; \
+ 	fi
+ std.compat.lo: std.compat.cc std.lo
+ 	if ! $(LTCXXCOMPILE) $(MODULES_FLAGS) -c $< ; then \
+ 	  echo "Cannot compile std.compat module" >&2; \
+ 	  echo "Module initialization function will be missing" >&2; \
+-	  echo > $<.tmp && mv $<.tmp $< && \
+-	  $(LTCXXCOMPILE) $(MODULES_FLAGS) -c $< ; \
++	  echo > std.compat-empty.cc && \
++	  $(LTCXXCOMPILE) $(MODULES_FLAGS) -c std.compat-empty.cc -o $@ ; \
+ 	fi
+ std.compat.o: std.compat.cc std.o
+ 	if ! $(CXXCOMPILE) $(MODULES_FLAGS) -c $< ; then \
+ 	  echo "Cannot compile std.compat module" >&2; \
+ 	  echo "Module initialization function will be missing" >&2; \
+-	  echo > $<.tmp && mv $<.tmp $< && \
+-	  $(CXXCOMPILE) $(MODULES_FLAGS) -c $< ; \
++	  echo > std.compat-empty.cc && \
++	  $(CXXCOMPILE) $(MODULES_FLAGS) -c std.compat-empty.cc -o $@ ; \
+ 	fi
+ 
+ # Tell versions [3.59,3.63) of GNU make to not export all variables.

@@ -1,4 +1,4 @@
-# SGI_Toolchain — GCC 15 cross compiler for IRIX 6.5, with LTO
+# SGI_Toolchain — GCC 16 cross compiler for IRIX 6.5, with LTO
 
 A Linux-hosted cross toolchain for SGI machines running IRIX 6.5 (Indy,
 Indigo2, O2, Octane, ...):
@@ -6,7 +6,7 @@ Indigo2, O2, Octane, ...):
 | | |
 |---|---|
 | target | `mips-sgi-irix6n32` — MIPS, big-endian, **N32** ABI by default |
-| compiler | GCC 15.2.0: C, C++ (with libstdc++), **LTO** with the linker plugin |
+| compiler | GCC 16.2.0: C, C++ (with libstdc++), **LTO** with the linker plugin |
 | binutils | GNU binutils 2.23.2 (`as`, `ld` with plugin support, `gcc-ar`/`gcc-nm`/`gcc-ranlib`) |
 | ABIs | n32 (default, `-mips3`), o32 (`-mabi=32`, `-mips2`), n64 (`-mabi=64`, `-mips4`) |
 | sysroot | IRIX 6.5 headers and libraries, shipped inside the toolchain |
@@ -14,7 +14,7 @@ Indigo2, O2, Octane, ...):
 
 It follows [pdaxrom/irix-gcc](https://github.com/pdaxrom/irix-gcc), which
 brings IRIX support back to current GCC; its GCC patches and sysroot are used
-here unchanged. What this repository adds:
+here (the sysroot with two header fixes). What this repository adds:
 
 * **Working LTO.** pdaxrom's binutils 2.20.1 is older than the 2.21 GCC needs
   for a linker plugin, so `-flto` silently fell back to fat objects through
@@ -23,7 +23,7 @@ here unchanged. What this repository adds:
   across translation units, and LTO reaches into static libraries built with
   `gcc-ar`.
 * **libstdc++ builds with the newer assembler** (see
-  `patches/gcc-15.2.0/11-irix-debug-defaults.diff`): a driver spec re-enabled
+  `patches/gcc-16.2.0/11-irix-debug-defaults.diff`): a driver spec re-enabled
   debug info after `-g0`, which made gas 2.23.2 reject a libstdc++ source.
   `-g0` now means no debug info again.
 * **C++ exceptions work.** The IRIX port uses DWARF column 64 for the return
@@ -35,11 +35,16 @@ here unchanged. What this repository adds:
   (`13-irix-shared-libgcc.diff`).
 * **Relocatable.** The sysroot sits inside the toolchain and the IRIX specs
   find `crt1.o`, `crtn.o` and `/usr/lib32/mips3` through the driver's sysroot
-  (`patches/gcc-15.2.0/10-irix-relocatable-sysroot.diff`). Unpack the
+  (`patches/gcc-16.2.0/10-irix-relocatable-sysroot.diff`). Unpack the
   toolchain anywhere; nothing refers to the directory it was built in.
+* **Compatible with IRIX and MIPSpro code.** `long double` is IRIX's pair of
+  doubles, computed by the libc routines MIPSpro calls; struct arguments,
+  `dynamic_cast`, the C99 library, `-lGL` linking and libstdc++'s formatted
+  input match IRIX. See [Compatibility](#compatibility-with-irix-and-mipspro).
 * **Packages and tests.** `make package` produces a tarball and a `.deb`, and
   `make check` builds test programs for every ABI and a script that runs them
-  on IRIX. All of them pass on IRIX 6.5 (Indy, R4400, in the iris emulator).
+  on IRIX. All of them pass on IRIX 6.5 (Indy, R4400, in the iris emulator;
+  O2, R10000).
 
 ## Install a prebuilt package
 
@@ -47,11 +52,11 @@ here unchanged. What this repository adds:
 
 ```sh
 # Any distribution: unpack anywhere
-tar xJf irix-gcc-15.2.0-n32-linux-x86_64.tar.xz -C ~/opt
-. ~/opt/irix-gcc-15.2.0-n32/env.sh          # puts bin/ on PATH
+tar xJf irix-gcc-16.2.0-n32-linux-x86_64.tar.xz -C ~/opt
+. ~/opt/irix-gcc-16.2.0-n32/env.sh          # puts bin/ on PATH
 
-# Debian / Ubuntu: installs into /opt/irix-gcc-15.2.0-n32
-sudo apt install ./irix-gcc-n32_15.2.0-1_amd64.deb
+# Debian / Ubuntu: installs into /opt/irix-gcc-16.2.0-n32
+sudo apt install ./irix-gcc-n32_16.2.0-1_amd64.deb
 ```
 
 The `.deb` lists the glibc it needs; it is built on Ubuntu 24.04. For older
@@ -69,7 +74,7 @@ git lfs install
 git clone <this repository> SGI_Toolchain && cd SGI_Toolchain
 git lfs pull                 # files/irix65-dev.tar.xz (the sysroot)
 
-make                         # -> tmp/install/irix-gcc-15.2.0-n32
+make                         # -> tmp/install/irix-gcc-16.2.0-n32
 make check                   # host-side checks, IRIX test binaries in tmp/check
 make package                 # -> deploy/*.tar.xz, deploy/*.deb, deploy/SHA256SUMS
 ```
@@ -81,7 +86,7 @@ there yourself to build offline.
 | variable | default | |
 |---|---|---|
 | `JOBS` | `8` | parallel make jobs |
-| `PREFIX` | `tmp/install/irix-gcc-15.2.0-n32` | install directory |
+| `PREFIX` | `tmp/install/irix-gcc-16.2.0-n32` | install directory |
 | `WORK` | `tmp` | downloads, sources, build trees |
 | `CONFIG` | `config-irix65-n32.inc` | versions and configure options |
 
@@ -92,7 +97,7 @@ distclean` all of `tmp/`.
 ## Use
 
 ```sh
-. tmp/install/irix-gcc-15.2.0-n32/env.sh
+. tmp/install/irix-gcc-16.2.0-n32/env.sh
 
 mips-sgi-irix6n32-gcc -O2 hello.c -o hello                 # n32, mips3
 mips-sgi-irix6n32-gcc -O2 -mabi=32 hello.c -o hello.o32    # o32, mips2
@@ -133,11 +138,51 @@ mix in another GCC's `libgcc_s.so.1` (SGUG ships GCC 9's in
 * n64 binaries need a 64-bit IRIX kernel (not the Indy).
 * `-g` produces DWARF 3, which IRIX `dbx` reads. On the host use
   `gdb-multiarch`.
-* The IRIX headers declare the C99 additions (`round`, `trunc`, ... and, in
-  strict `-std=c99`/`-std=c11` modes, also `snprintf`) only when `__c99` is
-  defined, as MIPSpro `-c99` does. The functions are in `libc`/`libm`; add
-  `-D__c99` (the IRIX headers compile cleanly with it) or declare them
-  yourself.
+* GCC 15 and later compile C as `-std=gnu23` by default, and in C23 `bool` is a
+  keyword: the sysroot's `curses.h` (`typedef char bool;`) then fails to
+  compile. Use `-std=gnu17` or `-std=gnu99`. Avoid the strict `-std=c99`/
+  `-std=c89`: they make the IRIX headers hide POSIX (`strdup`, ...).
+* The IRIX headers declare the C99 additions (`round`, `trunc`, `<complex.h>`,
+  ... and, in strict `-std=c99`/`-std=c11` modes, also `snprintf`) only when
+  `__c99` is defined, as MIPSpro `-c99` does. GCC defines it for `-std=c99`
+  and later (including the default) and for C++. o32 has no C99 library
+  (IRIX's `/usr/lib` predates it).
+
+### Fast code
+
+[doc/compiler-tuning.md](doc/compiler-tuning.md) has GCC flags measured on
+real R5000 and R10000 O2s. The short version, for a binary that runs on both:
+`-march=mips4 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops
+-mno-shared -flto -ffp-contract=off`, which is 13-17 % faster than
+`-O3 -flto` (measured with GCC 15.2). With GCC 16.2 this set is 5.7 % faster
+than MIPSpro `-O3 -IPA` on the R10000 (geomean of six programs). It
+also covers what not to use, and a latent GCC defect with indexed FP loads on
+MIPS IV (`-mno-lxc1-sxc1`, now the default for n32 and o32).
+
+## Compatibility with IRIX and MIPSpro
+
+GCC code calls IRIX's libraries and links with code from MIPSpro 7.4, the
+IRIX system compiler. Tested on an O2 (R10000, IRIX 6.5.22) against MIPSpro
+7.4.4m:
+
+| | |
+|---|---|
+| C calls in both directions (structs, unions, varargs, `_Complex`) | same ABI |
+| `long double` | IRIX's pair of doubles (106-bit mantissa, `LDBL_MANT_DIG` 106), arithmetic through libc's `__q_*` as MIPSpro does; `printf("%Lf")`, `strtold`, `sqrtl` and `std::ostream` work (`15-irix-long-double.diff`) |
+| struct argument after a zero-width bit-field (`{ double a; int : 0; double b; }`) | passed the MIPSpro way; GCC 12 had changed it (`16-…`) |
+| GCC C++ with MIPSpro C++ libraries (`libGLU`, `libtiff`, ... via `libC`/`libCio`) | works: libstdc++'s `__dynamic_cast` is renamed to `__gxx_dynamic_cast`, so IRIX's run-time linker no longer binds one runtime's calls to the other's (`17-…`) |
+| C99 library (`round`, `fpclassify`, `<complex.h>`, `<fenv.h>`, `strtof`, ...) | used, for n32 and n64 (`18-…`, `patches/sysroot/`); `sin(x)` with `cos(x)` becomes one call of libm's `__dcis` as with MIPSpro, about twice as fast |
+| libstdc++ | every formatted read from an `istream` crashed in GCC 15.2.0-1 (null `ctype` table); fixed (`20-…`). `-lpthread` works (PR 47852), `import std` works (`19-…`, `21-…`) |
+| linking | `-lGL` alone links an OpenGL program, as with IRIX `ld` (`22-…`) |
+
+Not compatible, by design: C++ class layouts, `new[]`/`delete[]` and
+exceptions *between* GCC and MIPSpro C++ objects (two different C++ ABIs:
+keep a class hierarchy inside one compiler's code and call across with
+`extern "C"` functions), and a GCC exception thrown through a MIPSpro or
+libc frame (e.g. from a `qsort` callback; those frames carry no unwind
+information). The sysroot is IRIX 6.5.30: its `libc` has 133 TI-RPC/RPCSEC_GSS
+functions (`rpcb_*`, `rpc_gss_*`, ...) that 6.5.22 lacks; its `libm`,
+`libpthread`, `libC` and `libCio` export the same symbols as 6.5.22's.
 
 ## Testing on IRIX
 
@@ -151,9 +196,10 @@ sh run-tests.sh            # prints PASS/FAIL per program, exit status 0 = all p
 ```
 
 It runs C (n32, n32 with `-g`, o32), C++ (dynamic and static libstdc++,
-o32; an exception unwinds through three frames with destructors), and the
-LTO programs, and compares their output with the same sources built for the
-host.
+o32; an exception unwinds through three frames with destructors), the LTO
+programs, and the IRIX compatibility tests in `tests/compat/` (`long double`,
+C99 library, sin/cos, iostream input, `import std`), and compares their
+output with the same sources built for the host or with a fixed answer.
 
 ## Repository layout
 
@@ -164,17 +210,28 @@ SHA256SUMS                  checksums of the downloaded sources
 files/irix65-dev.tar.xz     IRIX 6.5 sysroot (git LFS, from pdaxrom/irix-gcc)
 patches/
   binutils-2.23.2/          01  sgug-rse: IRIX fixes for bfd/readelf
-  gcc-15.2.0/               01-04  pdaxrom: IRIX target, N32 default, n64 multilib, libstdc++
+  gcc-16.2.0/               01-04  pdaxrom: IRIX target, N32 default, n64 multilib, libstdc++
                             10  sysroot-relative IRIX specs (relocatable toolchain)
                             11  DWARF 3 default without re-enabling -g0; no location views
                             12  record the return address column (64) in CFI: C++ exceptions
                             13  shared libgcc_s.so.1 (one unwinder for program and libstdc++.so)
+                            14  no indexed FP loads/stores for 32-bit pointers (PR 78176)
+                            15  long double = IRIX double-double through libc __q_*
+                            16  MIPSpro argument passing after zero-width bit-fields
+                            17  __gxx_dynamic_cast (MIPSpro libC exports __dynamic_cast)
+                            18  C99 library for n32/n64, __c99, sin+cos -> libm __dcis
+                            19  libstdc++: link-tested C99 config, -lpthread, fenv/complex
+                            20  libstdc++: ctype<char> table (istream crashed)
+                            21  libstdc++: import std with an o32 multilib
+                            22  link like IRIX ld (-lGL)
+  sysroot/                  01-02  IRIX headers for GCC: restrict, C99 macros, fenv/complex, _Exit
   gmp-6.2.1/, isl-0.24/     pdaxrom: build fixes for current host compilers
 scripts/
   check.sh                  host-side tests + IRIX test runner
   package.sh                tarball + .deb into deploy/, relocation test
   env.sh                    installed as <prefix>/env.sh
-tests/                      test programs (C, C++, LTO)
+tests/                      test programs (C, C++, LTO, PR 78176, compat/)
+doc/                        compiler flag tuning measured on real O2s, with the data
 deploy/                     built packages (git-ignored except README.md)
 Dockerfile                  clean Ubuntu 22.04 build environment (not tested yet)
 ```
