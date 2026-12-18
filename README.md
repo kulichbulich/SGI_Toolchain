@@ -145,10 +145,21 @@ mix in another GCC's `libgcc_s.so.1` (SGUG ships GCC 9's in
   * C23 also reads the IRIX signal-handler type `void (*)()` as
     `void (*)(void)`. The sysroot is patched so that under C23 handlers are
     `void (*)(int)`, and `signal (SIGINT, handler)` compiles.
+    Code that worked around the unpatched headers by casting handlers to
+    `void (*)(void)` (the IRIX SDL2 port does) now fails the other way:
+    build it with `-std=gnu17`, or cast to `__typeof__(SIG_DFL)`, the
+    handler type of whichever headers are in use.
   * Other K&R-style function pointers in IRIX headers (`makecontext`, …)
     still need `-std=gnu17` or a cast.
 * `-rdynamic` exports the program's own functions to `dlsym`, as on Linux
   (CMake passes it).
+* `-pthread` links `libpthread` (also into shared libraries) and defines
+  `_SGI_MP_SOURCE`, so `errno` is per-thread in every file, not only in files
+  that include `<pthread.h>` (in C++ only if `<pthread.h>` comes before
+  `<errno.h>`). A plain `-lpthread` does not do the latter. There, a value
+  that libc stored in `errno` survives a thread switch (`libpthread` restores
+  it), but one the program stored itself, as in `errno = 0` before
+  `strtol`, does not.
 * The IRIX headers declare the C99 additions (`round`, `trunc`, `<complex.h>`,
   ... and, in strict `-std=c99`/`-std=c11` modes, also `snprintf`) only when
   `__c99` is defined, as MIPSpro `-c99` does. GCC defines it for `-std=c99`
@@ -164,7 +175,18 @@ real R5000 and R10000 O2s. The short version, for a binary that runs on both:
 `-O3 -flto` (measured with GCC 15.2). With GCC 16.2 this set is 5.7 % faster
 than MIPSpro `-O3 -IPA` on the R10000 (geomean of six programs). It
 also covers what not to use, and a latent GCC defect with indexed FP loads on
-MIPS IV (`-mno-lxc1-sxc1`, now the default for n32 and o32).
+MIPS IV (`-mno-lxc1-sxc1`, now the default for n32 and o32). In C++,
+`-mno-shared` used to make exceptions 15 % slower, because the unwind tables
+got mixed address encodings. This GCC now writes all of them itself
+(`-fno-dwarf2-cfi-asm` is the default, `30-…`).
+
+When optimizing for speed, this GCC emits no branch-likely instructions
+(`beql`, `bnezl`, ...), whatever the `-mtune` (`28-…`). The R10000 predicts
+each one taken and mispredicts every one that is not; without them the
+SGUG-RSE packages ran 1–3 % faster on the R10000 and the same on the R5000.
+`-mbranch-likely` brings them back, and `-Os` keeps them where the tuning
+allows. The R4000/R4400 has not been timed; in an emulator count, the code
+without them executes 0.5–0.8 % more instructions.
 
 ## Compatibility with IRIX and MIPSpro
 
@@ -180,7 +202,8 @@ IRIX system compiler. Tested on an O2 (R10000, IRIX 6.5.22) against MIPSpro
 | GCC C++ with MIPSpro C++ libraries (`libGLU`, `libtiff`, ... via `libC`/`libCio`) | works: libstdc++'s `__dynamic_cast` is renamed to `__gxx_dynamic_cast`, so IRIX's run-time linker no longer binds one runtime's calls to the other's (`17-…`) |
 | C99 library (`round`, `fpclassify`, `<complex.h>`, `<fenv.h>`, `strtof`, ...) | used, for n32 and n64 (`18-…`, `patches/sysroot/`); `sin(x)` with `cos(x)` becomes one call of libm's `__dcis` as with MIPSpro, about twice as fast |
 | libstdc++ | every formatted read from an `istream` crashed in GCC 15.2.0-1 (null `ctype` table); fixed (`20-…`). `-lpthread` works (PR 47852), `import std` works (`19-…`, `21-…`) |
-| linking | `-lGL` alone links an OpenGL program, as with IRIX `ld` (`22-…`); `-rdynamic` works (`25-…`) |
+| linking | `-lGL` alone links an OpenGL program, as with IRIX `ld` (`22-…`); `-rdynamic` works (`25-…`); `-pthread` works (`26-…`) |
+| PGO (`-fprofile-generate`, `-fprofile-use`) | libgcov on IRIX creates missing profile directories and locks a `.gcda` file while it merges counters, as on Linux. In 16.2.0-1 a profile whose directory did not exist was skipped (`profiling:…:Skip`) (`27-…`) |
 | `__builtin_clz`/`ctz` (MIPS III/IV have no clz instruction) | libgcc's helpers are straight-line code, not a byte loop: zstd -19 is 1.47× faster (`24-…`) |
 
 Not compatible, by design: C++ class layouts, `new[]`/`delete[]` and
@@ -207,8 +230,12 @@ It runs C (n32, n32 with `-g`, o32), C++ (dynamic and static libstdc++,
 o32; an exception unwinds through three frames with destructors), the LTO
 programs, and the IRIX compatibility tests in `tests/compat/` (`long double`,
 C99 library, sin/cos, iostream input, `import std`, clz/ctz, signals, the
-stack-address code that crashed GCC, `-rdynamic` with `dlsym`), and compares their
-output with the same sources built for the host or with a fixed answer.
+stack-address code that crashed GCC, `-rdynamic` with `dlsym`, `-pthread`
+with a per-thread `errno`, a PGO profile written at exit into directories
+that libgcov creates, code built with and without branch-likely, 4-byte
+vectors passed by value, C++ exceptions in `-mno-shared` programs with and
+without LTO), and compares their output with the same sources built for the
+host or with a fixed answer.
 
 ## Repository layout
 
@@ -233,6 +260,14 @@ patches/
                             20  libstdc++: ctype<char> table (istream crashed)
                             21  libstdc++: import std with an o32 multilib
                             22  link like IRIX ld (-lGL)
+                            23  ICE in mips_insn_cost on a stack address byte (upstream bug)
+                            24  libgcc clz/ctz helpers without the byte loop
+                            25  -rdynamic
+                            26  -pthread (libpthread, _SGI_MP_SOURCE)
+                            27  libgcov creates profile directories, locks .gcda files
+                            28  no branch-likely when optimizing for speed
+                            29  4-byte vector arguments sign-extended (upstream bug PR 128957)
+                            30  -fno-dwarf2-cfi-asm by default (one address encoding in unwind tables)
   sysroot/                  01-02  IRIX headers for GCC: restrict, C99 macros, fenv/complex, _Exit
   gmp-6.2.1/, isl-0.24/     pdaxrom: build fixes for current host compilers
 scripts/

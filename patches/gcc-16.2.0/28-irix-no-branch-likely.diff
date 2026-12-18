@@ -1,0 +1,67 @@
+diff --git a/gcc/config/mips/iris6.h b/gcc/config/mips/iris6.h
+index c0f84bb..ba614e2 100644
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -90,6 +90,29 @@ along with GCC; see the file COPYING3.  If not see
+     }									\
+   while (0)
+ 
++/* Branch-likely instructions (beql, bnezl, ...) annul their delay slot when
++   the branch is not taken.  GCC's reorg fills a slot with one from the
++   branch target when nothing independent fits and the branch is rated
++   taken (probability >= 50 %, also when there is no prediction at all).
++   The R10000 predicts every branch-likely taken, so each one that is not
++   taken is a misprediction: GCC 16's zstd decompressor had 2-4.5 times the
++   mispredicted branches of GCC 9.2's.  On the R4000/R4400 and R5000 one
++   costs at most its annulled slot.
++
++   Measured on O2s with GCC 16.2, -mno-branch-likely against the default
++   (geometric mean of the speed ratios):
++     SGUG-RSE zstd, sqlite, Lua, libjpeg-turbo: R10000 1.011 (-O3) and
++       1.033 (-march=mips4 -mtune=r5000 -O3 -funroll-loops -flto ...),
++       R5000 0.997 and 1.001;
++     Chocolate Doom: R10000 1.011-1.037, R5000 0.989-1.011.
++   So treat every -mtune as GCC treats the SB-1, VR5500 and Loongson 2
++   (PTF_AVOID_BRANCHLIKELY_SPEED): no branch-likely when optimizing for
++   speed.  -Os keeps them where the tuning allows (an annulled slot saves a
++   nop), and an explicit -mbranch-likely still enables them.  -mfix-r10000
++   (implied by -march=r10000) is unaffected: its ll/sc loops emit beqzl
++   themselves.  */
++#define SUBTARGET_BRANCHLIKELY_TUNE_FLAGS PTF_AVOID_BRANCHLIKELY_SPEED
++
+ /*
+ #undef MACHINE_TYPE
+ #define MACHINE_TYPE "SGI running IRIX 6.x"
+diff --git a/gcc/config/mips/mips.cc b/gcc/config/mips/mips.cc
+index c333315..7a74a31 100644
+--- a/gcc/config/mips/mips.cc
++++ b/gcc/config/mips/mips.cc
+@@ -20744,19 +20744,21 @@ mips_option_override (void)
+      on the command line, set MASK_BRANCHLIKELY based on the target
+      architecture and tuning flags.  Annulled delay slots are a
+      size win, so we only consider the processor-specific tuning
+-     for !optimize_size.  */
++     for !optimize_size.  A subtarget can add PTF_AVOID_BRANCHLIKELY_*
++     flags to every tuning with SUBTARGET_BRANCHLIKELY_TUNE_FLAGS.  */
+   if ((target_flags_explicit & MASK_BRANCHLIKELY) == 0)
+     {
++      unsigned int tune_flags = mips_tune_info->tune_flags;
++#ifdef SUBTARGET_BRANCHLIKELY_TUNE_FLAGS
++      tune_flags |= SUBTARGET_BRANCHLIKELY_TUNE_FLAGS;
++#endif
+       if (ISA_HAS_BRANCHLIKELY
+ 	  && ((optimize_size
+-	       && (mips_tune_info->tune_flags
+-		   & PTF_AVOID_BRANCHLIKELY_SIZE) == 0)
++	       && (tune_flags & PTF_AVOID_BRANCHLIKELY_SIZE) == 0)
+ 	      || (!optimize_size
+ 		  && optimize > 0
+-		  && (mips_tune_info->tune_flags
+-		      & PTF_AVOID_BRANCHLIKELY_SPEED) == 0)
+-	      || (mips_tune_info->tune_flags
+-		  & PTF_AVOID_BRANCHLIKELY_ALWAYS) == 0))
++		  && (tune_flags & PTF_AVOID_BRANCHLIKELY_SPEED) == 0)
++	      || (tune_flags & PTF_AVOID_BRANCHLIKELY_ALWAYS) == 0))
+ 	target_flags |= MASK_BRANCHLIKELY;
+       else
+ 	target_flags &= ~MASK_BRANCHLIKELY;

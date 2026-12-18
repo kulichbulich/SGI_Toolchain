@@ -50,6 +50,10 @@ mips-sgi-irix6n32-gcc -O2 glapp.c -lGL -o glapp                  # -lGL alone, a
   * Signal handlers work under C23: the sysroot declares them `void (*)(int)`
     there.
 * `-rdynamic` exports the program's functions to `dlsym`, as on Linux.
+* Use `-pthread` for threaded code: it links `libpthread` and makes `errno`
+  per-thread (`_SGI_MP_SOURCE`); `-lpthread` alone does only the first, and
+  then a thread switch loses an `errno` the program set itself
+  (`errno = 0` before `strtol`).
 
 ## Compatibility with IRIX and MIPSpro
 

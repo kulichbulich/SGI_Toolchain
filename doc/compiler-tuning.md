@@ -28,7 +28,7 @@ speed relative to the baseline on the same machine. Higher is better.
 
 | Machine | Flags | Measured gain |
 | --- | --- | --- |
-| **R5000 and R10000** (one binary for both) | `-march=mips4 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops -mno-shared -flto -ffp-contract=off` | R5000 **1.168**, R10000 **1.134**. lame: 63.1 → 56.0 s (R5000), 35.9 → 30.9 s (R10000). |
+| **R5000 and R10000** (one binary for both) | `-march=mips4 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops -mno-shared -flto -ffp-contract=off` | R5000 **1.168** (round 2: 1.158), R10000 **1.134**. lame: 63.1 → 56.0 s (R5000), 35.9 → 30.9 s (R10000). |
 | R5000 only | `-march=r5000 -O3 -funroll-loops -mno-shared -flto -ffp-contract=off` | R5000 1.166–1.171. lame 63.4 → 55.2 s. |
 | R10000 only, lame-like code | `-march=mips4 -mtune=sb1 -fno-schedule-insns -O3 -funroll-loops -mno-shared -flto -ffp-contract=off` | R10000 1.132. Fastest lame measured: 28.30 s. |
 | Any IRIX 6.5 machine, including the R4000/R4400 Indy | `-march=mips3 -O3 -funroll-loops -mno-shared -flto -ffp-contract=off` | R5000 1.087, R10000 1.075. **No R4400 measurements exist.** |
@@ -43,14 +43,41 @@ speed relative to the baseline on the same machine. Higher is better.
   `-fno-schedule-insns`, which made no difference on the R5000.
 - **MIPS IV builds do not run on R4000/R4400 CPUs** (Indy, Indigo2 R4400, and
   the `iris` emulator). For those machines, stay on `-march=mips3`.
-- **These are C results.** C++ was not measured with these flags.
-  `-mno-shared` with a dynamically linked `libstdc++.so` has not been tested.
-- **For maximum safety on MIPS IV, add `-mno-lxc1-sxc1`.** See
-  [Correctness traps](#correctness-traps). Its runtime cost with GCC 15 has not
-  been measured.
+- **These are C results; C++ was measured once.** A small C++98 suite was
+  run on the R5000 (2026-12-18, `o2_logs/cxxbench_r5k/`): a ray tracer,
+  STL containers, abstraction, object churn and exceptions. With the first
+  row's flags it was 23 % faster than SGUG's GCC 9.2 at `-O3 -g` and 3.4 %
+  faster than MIPSpro 7.4.4m `-O3 -IPA`. Plain `-O3 -g` with GCC 16.2 gave
+  18 %. The flags helped floating point and templates (+12–33 %). They cost
+  15 % on exceptions, all of it from `-mno-shared`. **SGI_Toolchain gives
+  it back since patch 30** (`-fno-dwarf2-cfi-asm` by default; see
+  [`-mno-shared`](#-mno-shared-direct-calls-in-executables)). On exceptions
+  MIPSpro is 1.35× faster than GCC 16.2 at `-O3 -g`, and 1.6× faster than
+  GCC 9.2. Those builds linked libstdc++ statically; `-mno-shared` with a
+  dynamically linked `libstdc++.so` has not been tested.
+- **SGI_Toolchain already avoids the indexed FP loads (`lwxc1`).** Patch 14
+  makes `-mno-lxc1-sxc1` its default for 32-bit pointers. With another GCC,
+  add the switch on MIPS IV. See [Correctness traps](#correctness-traps).
+- **Add `-mno-branch-likely` to either set (GCC 16.2).** On real programs it
+  gained 1–3 % on the R10000 and cost nothing on the R5000. SGI_Toolchain
+  makes it the default from patch 28 on; 16.2.0-1 and other GCCs need the
+  flag. See
+  [`-mno-branch-likely`](#-mno-branch-likely-free-on-the-r5000-faster-on-the-r10000).
+  It was measured on SGUG-RSE packages and Chocolate Doom, not on the six
+  programs of the table.
+- **For MIPS III, Chocolate Doom (GCC 16.2) favours**
+  `-march=mips3 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops
+  -mno-shared -mno-branch-likely -flto`: fps × 1.207 on the R5000 and × 1.152
+  on the R10000, against GCC 9.2 `-O3`. The same with `-O2`, without
+  unrolling and with the first scheduling pass on was level on the R10000
+  but 12.6 % slower on the R5000: the scheduling pass cost 7.9 % and the
+  missing unrolling 6.3 %, while `-O2` by itself cost nothing (details in
+  [benchmark-results.md](benchmark-results.md)).
 
-The universal choice between `-mtune=r5000` and `-mtune=sb1` is not settled
-yet. See [Open questions](#open-questions).
+The universal tuning is settled: in round 2 on the R5000 (2026-12-18),
+`-mtune=r5000 -fno-schedule-insns` scored 1.158 and its rival
+`-mtune=sb1 -fno-schedule-insns` 1.111 (R10000: 1.134 and 1.132). Tables:
+[benchmark-results.md](benchmark-results.md#one-flag-set-for-both-cpus-2026-12-14).
 
 A Makefile fragment for the universal set:
 
@@ -59,7 +86,8 @@ CC      = mips-sgi-irix6n32-gcc
 AR      = mips-sgi-irix6n32-gcc-ar
 RANLIB  = mips-sgi-irix6n32-gcc-ranlib
 OPT     = -march=mips4 -mtune=r5000 -fno-schedule-insns \
-          -O3 -funroll-loops -mno-shared -flto -ffp-contract=off
+          -O3 -funroll-loops -mno-shared -flto -ffp-contract=off \
+          -mno-branch-likely
 CFLAGS  = -std=gnu17 $(OPT)
 LDFLAGS = $(OPT)
 ```
@@ -163,7 +191,54 @@ register allocation.
 
 This is why the universal set is "R5000 tuning plus `-fno-schedule-insns`": it
 is the best R5000 variant (1.168) and also the best R10000 variant measured
-(1.134).
+(1.134). Round 2 tried the switch with the other tunings. With `-mtune=sb1`
+it ties on the R10000 (1.132) but loses on the R5000 (1.111 against 1.158;
+lame +3.7 %, kernels +14 %).
+
+### `-mno-branch-likely`: free on the R5000, faster on the R10000
+
+MIPS II–IV have "branch likely" instructions (`beql`, `bnezl`, …), whose
+delay slot is annulled when the branch is not taken. GCC uses them to fill a
+delay slot from the branch target, more often with `-funroll-loops`.
+
+- **The R10000 predicts every branch-likely as taken,** so each one not taken
+  is a misprediction. In zstd decompression, GCC 16.2's code had 2–4.5× the
+  mispredicted branches of GCC 9.2's; with `-mno-branch-likely` it dropped to
+  GCC 9.2's count.
+- **On the R4400/R5000 a branch-likely costs at most the annulled slot.**
+- **Upstream GCC keeps branch-likely for `-mtune=r5000` and for R10000
+  tuning** (which `-march=mips4` implies). It drops them by itself only for
+  CPUs marked `PTF_AVOID_BRANCHLIKELY_SPEED` in `mips-cpus.def` (sb1,
+  vr5500, Loongson, Octeon). So `-mtune=sb1` gets most of this effect by
+  itself.
+- **SGI_Toolchain's patch 28 treats every tuning that way**: no
+  branch-likely when optimizing for speed, also in libgcc and libstdc++.
+  `-mbranch-likely` brings them back; `-Os` keeps them where the tuning
+  allows.
+
+Measured with SGI_Toolchain 16.2 (geomean speed with the switch against
+without it; > 1 = faster):
+
+| Program, flags | R5000 | R10000 |
+| --- | --- | --- |
+| SGUG-RSE packages (zstd, sqlite, Lua, libjpeg-turbo; 11 metrics), `-O3 -g` | 0.997 | 1.011 |
+| … with the universal set | 1.001 | 1.033 |
+| Chocolate Doom, universal set | 1.011 | 1.011–1.016 |
+| Chocolate Doom, MIPS III (`-march=mips3 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops -mno-shared -flto`) | 0.989 | 1.028–1.037 |
+
+- Single programs move by up to 13 % in either direction (R5000: Lua
+  fannkuch +8.4 %, Lua strings −5.0 %; R10000: Lua fannkuch +13.3 %, Lua
+  spectral-norm −4.2 %). The geomeans are what to go by.
+- Doom's spread between rounds is 0.2–9 %, so the Doom differences on the
+  R5000 are within noise.
+- **The R4400 has not been timed.** As a stand-in, the iris emulator (an
+  R4400 Indy running IRIX) counted the instructions Doom executes, plus the
+  annulled delay slots, which an in-order R4400 spends a cycle on. With
+  `-mno-branch-likely` the count is 0.5 % higher with `-O3 -g` and 0.8 %
+  higher with the MIPS III set. If cycles follow the count, an R4400 is
+  that much slower with patch 28's default. This is a count, not a timing:
+  iris does not model stalls or caches
+  (`o2_logs/sgug_compare/doom/emu_r4400/`).
 
 ### `-funroll-loops`: GCC does not unroll at `-O3`
 
@@ -198,6 +273,21 @@ straight to the function.
   and every checksum stayed correct.
 - **Only for code that ends up in an executable.** Objects built with
   `-mno-shared` cannot go into a shared library.
+- **In C++, `-mno-shared` needs `-fno-dwarf2-cfi-asm`.** SGI_Toolchain
+  makes it the default (patch 30); with another GCC, add it. Without it,
+  `-mno-shared` made exceptions 15 % slower on the R5000 (C++ suite, `exc`:
+  0.842 and 0.841 against `-O3 -g` in two runs; with the switch 1.012, and
+  1.011 with patch 30 and no switch). The code is the same; only the unwind
+  tables differ.
+  - With `-mno-shared`, GCC leaves `.eh_frame` to the assembler (`.cfi_*`
+    directives), and gas 2.23.2 encodes its addresses as `sdata4`.
+  - libstdc++ and libgcc have absolute addresses, because GCC writes their
+    tables itself.
+  - With both encodings in one executable, libgcc's unwinder looks frames up
+    the slow way (`binary_search_mixed_encoding_fdes`).
+  - `-fno-dwarf2-cfi-asm` makes GCC write the tables itself.
+  - Logs: `o2_logs/cxxbench_r5k/` (`exc2/`, `exc3/`, `exc4/` for patch
+    30).
 
 ### `-flto`: whole-program optimisation
 
@@ -274,25 +364,44 @@ level on lame.
   out of the loop.
 - **Branch-heavy loops can lose.** In `branchy`, PGO replaced a conditional
   move with a branch, 0.51 → 0.69 s. The kernels lost 4 % overall.
+- **Chocolate Doom on the R10000 (GCC 16.2, 2026-12-18): +2.6 % and +4.9 %.**
+  - It was trained on `-timedemo` demo1 and demo2 of `doom1.wad` and measured
+    on all three demos, 3 rounds.
+  - With the tuned flags (`-march=mips4 -mtune=r5000 -fno-schedule-insns
+    -O3 -funroll-loops -mno-shared -flto -ffp-contract=off`), PGO gives fps × 1.026 and user CPU × 0.966. With `-O3` alone
+    (MIPS III), it gives fps × 1.049 and user CPU × 0.950.
+  - demo3, which was not in the training, gained the most: +3.3 % and
+    +10.6 %.
+  - The code got smaller: `text` −17 % and −8 %.
+  - Every run rendered the same frames as the build without PGO.
 
 How to do it with this toolchain (the procedure used on the O2):
 
 1. **Build an instrumented binary.** Use the same flags plus
    `-fprofile-generate`, for both compiling and linking. libgcov is linked in
    statically, so nothing extra has to be installed on IRIX.
-2. **Create the profile directories on IRIX first.** The `.gcda` files are
-   written to the object file paths of the build host, placed under
-   `GCOV_PREFIX`. IRIX's libgcov does not create directories, so create them
-   yourself:
+2. **Run the training on IRIX.** The `.gcda` files are written to the object
+   file paths of the build host, placed under `GCOV_PREFIX`. libgcov creates
+   the missing directories and locks each `.gcda` while it merges into it
+   (patch 27):
 
    ```sh
-   # on IRIX, sh; /home/me/proj/src is where the objects were on the build host
+   # on IRIX, sh
    P=/usr/tmp/gcda
-   mkdir -p $P/home/me/proj/src
    GCOV_PREFIX=$P GCOV_PREFIX_STRIP=0; export GCOV_PREFIX GCOV_PREFIX_STRIP
    ./app <training input>
-   (cd $P && tar cf ../gcda.tar .)
    ```
+
+   - With 16.2.0-1 and older, libgcov does not create directories. Every file
+     is then skipped with `profiling:<path>:Skip` and no profile is written.
+     Create the directories first (`mkdir -p $P/home/me/proj/src`, where
+     `/home/me/proj/src` is where the objects were on the build host).
+   - `-fprofile-generate=DIR` instead of `GCOV_PREFIX` puts all `.gcda` files
+     flat in `DIR`, with the path in the name (`#home#me#proj#src#app.gcda`).
+     Such names are often 99 characters or longer, and IRIX `tar` skips those
+     files with only a warning (it keeps names up to 98 characters). Copy the
+     directory with `scp -r` instead, and compare the file count on both
+     sides.
 
 3. **Rebuild with the profile.** Copy the `.gcda` files back next to the
    objects on the build host. Then rebuild with
@@ -328,15 +437,26 @@ with SIGBUS (AdEL).
   committed is the switch `-mno-lxc1-sxc1`, which stops GCC from emitting
   these four instructions. The binary stays MIPS IV (`madd`, `movn`/`movz`
   remain).
-- **In SGI_Toolchain builds with the universal flags,** linpack contains 43 of
-  these instructions and whetstone 2. `-mno-lxc1-sxc1` removes all of them for
-  80 bytes of text.
-- **The cost is unknown for GCC 15.** With GCC 9.2 on the R10000, the switch
-  cost about 8 % on linpack with R5000 tuning.
+- **Before patch 14, SGI_Toolchain builds with the universal flags** had 43
+  of these instructions in linpack and 2 in whetstone. `-mno-lxc1-sxc1`
+  removes all of them for 80 bytes of text.
+- **The defect is in the CPUs, both of them.** An inline-assembly reproducer
+  (`lwxc1_bug`) whose two registers sum correctly in 32 bits dies with SIGBUS
+  on the R10000 and on the R5000 (2026-12-18); `addu` + `lwc1` with the same
+  registers loads the value.
+- **What the switch costs:**
+  - GCC 9.2 on the R10000: about 8 % on linpack, with R5000 tuning.
+  - GCC 15.2 on the R10000: linpack 3–6 % (2026-12-16).
+  - GCC 16.2 on the R5000, 9 rounds with the universal flags: nothing
+    measurable (2026-12-18). linpack is level, and lame (270 indexed
+    accesses when enabled) stays within its 1 % spread.
+
+  Logs: `o2_logs/sgi_benchmark/pr78176_r10k/` and `pr78176_r5k/`.
 
 MIPS III code (`-march=mips3`) cannot contain these instructions and is not
-affected. This toolchain is configured with the upstream default, so the
-instructions are enabled unless you pass the switch.
+affected. SGI_Toolchain makes `-mno-lxc1-sxc1` the default unless `-mabi=64`
+(patch 14), so its MIPS IV code is safe without the switch; an explicit
+`-mlxc1-sxc1` turns the instructions back on.
 
 ### C dialect: do not use the GCC 15 default (`gnu23`) or strict ISO modes
 
@@ -415,13 +535,22 @@ MIPSpro 55.9 s. Both were 14–15 % faster than the suite builds.
 
 ## Open questions
 
-- **The universal tuning is not decided.** The candidates are `-mtune=r5000`
-  and `-mtune=sb1`, both with `-fno-schedule-insns`. On the R10000 they are
-  level (1.134 against 1.132), and sb1 gives the faster lame (28.30 against
-  30.76 s). Round 2 on the R5000 has not run yet. In round 1, sb1 without
-  `-fno-schedule-insns` was the worst tuning on the R5000 (1.115).
-- **The runtime cost of `-mno-lxc1-sxc1` with GCC 15** has not been measured
-  on either CPU.
+- **Code placement on the R5000.** In Doom, `-O2 -funroll-loops` was 11 %
+  slower than `-O3 -funroll-loops` on the R5000. Six of nine single `-O3`
+  flags, added to `-O2`, each recovered all of it, and so did unrelated
+  changes. Three flags and `-falign-functions=64` left it as slow. The drawing
+  code is identical in all of these builds, so the difference is where code
+  and data land, probably in the caches (2-way L1, direct-mapped 1 MB L2),
+  and not missing passes. Which functions slow down has not been profiled.
+  Until then, treat a difference of up to about 10 % between two R5000 Doom
+  builds as possible placement noise. That includes the `-fno-schedule-insns`
+  and `-funroll-loops` effects measured on Doom
+  (`o2_logs/sgug_compare/doom/`, r5k3–r5k5).
 - **R4000/R4400 hardware** (Indy, Indigo2) has never been measured, and no
-  MIPS III tuning (`-mtune=r4400`, `-mtune=r4600`) has been compared.
-- **C++** has not been measured with these flags.
+  MIPS III tuning (`-mtune=r4400`, `-mtune=r4600`) has been compared. Only an
+  emulator instruction count exists for `-mno-branch-likely` (see above).
+- **C++ exceptions:** MIPSpro throws 1.35× faster than GCC at `-O3 -g` on
+  the R5000. The universal set's extra 15 % is explained
+  ([`-mno-shared`](#-mno-shared-direct-calls-in-executables)); the rest of
+  the gap is not. Programs linked with the shared `libstdc++.so` were not
+  timed.

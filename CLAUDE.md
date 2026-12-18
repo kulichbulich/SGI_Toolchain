@@ -8,8 +8,10 @@ user documentation; this file is the working notes.
 in `/media/kulich/data/prj/SGI/SGI_O2_Install` (`doc/quick_manual/cpu_benchmark.md`,
 `o2_logs/sgi_benchmark/flag_tuning*/`) and `../SGI_Benchmark`. Copy numbers from
 there, do not re-derive them; `doc/benchmark-results.md` "Sources" lists the
-files. The universal `-mtune` choice is open until the R5000 round 2 of
-`flag_tuning_universal` has run; update both docs when it has.
+files. The universal `-mtune` choice is settled: the R5000 round 2 of
+`flag_tuning_universal` ran on 2026-12-18, and both docs name u.t5ns
+(`-mtune=r5000 -fno-schedule-insns`). The GCC 16.2 runs on real programs
+(`o2_logs/sgug_compare/`, R10000 and R5000) add `-mno-branch-likely`.
 
 ## Commands
 
@@ -158,6 +160,134 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
   * `25-irix-rdynamic.diff` — `mips/irix.opt` defines `-rdynamic` and
     `iris.h` maps it to `--export-dynamic`. CMake's Linux platform files
     pass it, and IRIX GCC rejected it.
+* `26-irix-pthread.diff` — `-pthread` was rejected ("unrecognized
+  command-line option"). Found while preparing PGO tests.
+  * pdaxrom's `iris6.h` had `%{pthread:...}` specs, but no `.opt` entry, which
+    the driver needs since GCC 4.6. `mips/irix.opt` now declares it.
+  * It links `-lpthread`, also with `-shared` (as on GNU/Linux).
+  * It defines `_SGI_MP_SOURCE` besides `_REENTRANT`. The IRIX headers
+    (`internal/errno_core.h`) make `errno` per-thread only under
+    `_SGI_MP_SOURCE` or POSIX 1003.1c; otherwise it is the global variable.
+    `_REENTRANT` alone changes nothing in the IRIX headers.
+  * `<pthread.h>` defines `_SGI_MP_SOURCE` and, in C with the SGI API,
+    re-`#define`s `errno`. So `<errno.h>` before `<pthread.h>` is harmless
+    in plain C. It is not in C++ (`#define errno errno`) or with an older
+    `_POSIX_C_SOURCE`. A file without `<pthread.h>` always gets the global
+    one.
+  * What the global costs at run time (o2r10k, 2026-12-18): libpthread's
+    `_SGIPT_sched_resume` saves the outgoing thread's error with `oserror()`
+    and restores the incoming one's with `setoserror()`, and libc's
+    `setoserror` writes both `*__errnoaddr` and the global `errno`. So an
+    `errno` that libc set survives a switch even in the global (0 of 2000
+    lost); one the program set itself (`errno = 0`) does not (2000 of 2000
+    lost, every round).
+  * `tests/compat/pthread.c` has its errno code above `#include
+    <pthread.h>`. Two threads hand the turn to each other with a condvar
+    between setting `errno` and reading it, both by a failing call and by
+    assignment. It is built as C and C++ with `-pthread` ("ok") and as C
+    without it (`pthread-nompsrc.n32`, a control that must report the loss).
+    check.sh asserts that the `-pthread` binary references only `__oserror`
+    and the control `errno`. Never busy-wait or use `PTHREAD_SCOPE_SYSTEM`
+    threads in a test: such a variant hung o2r10k (needed a power cycle).
+    `sched_yield` does not switch process-scope threads on IRIX.
+* `27-irix-gcov-posix-io.diff` — `iris6.h` defines `TARGET_POSIX_IO`.
+  Found in the Doom PGO training on o2r10k (2026-12-18).
+  * Without it libgcov's `create_file_directory` returns -1, so a `.gcda`
+    whose directory does not exist is skipped (`profiling:<path>:Skip`) and
+    the run writes no profile at all. `-fprofile-generate=DIR` and
+    `GCOV_PREFIX` both name a fresh directory, so this was the normal case.
+  * The same macro sets `GCOV_LOCKED`: libgcov now holds an `fcntl`
+    (`F_SETLKW`) lock while it merges counters into a `.gcda`, so
+    concurrent runs of one program no longer overwrite each other's counts.
+    IRIX has `mkdir (path, mode)`, `access` and `fcntl`; nothing in the
+    compiler proper reads the macro.
+  * `tests/compat/pgo.c` writes its profile two directory levels below a
+    fresh directory; libgcov must create both. check.sh asserts that the
+    instrumented binary imports `fcntl` (a lock race cannot be provoked
+    reliably on a uniprocessor O2). On o2r10k it passes; the same test
+    built without the patch prints `Skip` and finds no directory
+    (`o2_logs/gcc16_irix_compat/pgo_p27/`).
+* `28-irix-no-branch-likely.diff` — no branch-likely instructions when
+  optimizing for speed, for every `-mtune`. Asked for by the user after the
+  SGUG and Doom measurements on both O2s (2026-12-18).
+  * The R10000 predicts every branch-likely taken; each one not taken is a
+    misprediction. reorg fills a slot with one whenever nothing independent
+    fits and the branch is rated taken (also at exactly 50 %, "no
+    prediction"); GCC 16's zstd decompressor had 2–4.5× the mispredicted
+    branches of GCC 9.2's (`o2_logs/sgug_compare/README.md`, zd section).
+  * GCC drops them only for tunings marked `PTF_AVOID_BRANCHLIKELY_SPEED`
+    (sb1, vr5500, Loongson 2, ...); r4000/r4400, r5000 and r10000 carry no
+    flag and get them at every level (the third clause of the default in
+    `mips_option_override`). `mips.cc` now ORs
+    `SUBTARGET_BRANCHLIKELY_TUNE_FLAGS` into the tuning's flags for that
+    decision only, and `iris6.h` sets it to `PTF_AVOID_BRANCHLIKELY_SPEED`.
+  * Measured with `-mno-branch-likely` (16.2.0-1 + 23–27): SGUG packages
+    R10000 1.011 (`-O3 -g`) and 1.033 (universal set), R5000 0.997 and
+    1.001; Doom R10000 1.011–1.037, R5000 0.989–1.011. R4400 not measured
+    (there a branch-likely costs at most its annulled slot).
+  * `-Os` keeps them where the tuning allows (the `mips3`/`mips4` tunings
+    carry `PTF_AVOID_BRANCHLIKELY_SIZE`, so not there). An explicit
+    `-mbranch-likely` wins. `-mfix-r10000` (implied by `-march=r10000`) is
+    unaffected: its ll/sc loops emit `beqzl` themselves, and its
+    availability check reads `target_flags_explicit`, which the patch does
+    not touch.
+  * libgcc and libstdc++ follow the default (before: 339 and 8603
+    branch-likely). check.sh counts them in `tests/compat/branchlikely.c`
+    for n32/o32/n64, the universal set and `-march=r10000` (0), with
+    `-mbranch-likely` and `-Os -mtune=r5000` (> 0), and in libgcc and
+    libstdc++.so (0); the guest runs both builds of the program. Against
+    the toolchain before the patch, 7 of these checks fail.
+  * On IRIX (o2r5k, 2026-12-18): guest tests 24/24. Doom built with the
+    universal set is Cnbl's code: only 3 of 3873 functions differ
+    (crtbegin's two, `__clzdi2`), and Cp28/Cnbl is 1.009 (3 rounds).
+    Logs: `o2_logs/gcc16_irix_compat/branchlikely_p28/`.
+* `29-pr128957-vector-arg-truncation.diff` — GCC PR middle-end/128957 (open
+  upstream, reported 2026-11 with this fix as a suggestion). A 4-byte GCC
+  vector (`vector_size (4)`) passed by value arrives in the high half of a
+  64-bit register. `assign_parm_setup_block` moved it down with a logical
+  shift and took an SImode lowpart, but on MIPS64 SImode values must be
+  sign-extended (`TRULY_NOOP_TRUNCATION (SI, DI)` is false). The callee
+  therefore saw `{ -1, 2 }` as a positive int. That happened at -O1 and
+  above, since GCC 6, in n32 and n64.
+  * Fix: when the truncation is not a no-op, `convert_to_mode` to the
+    integer mode, then the lowpart (as the branch above it already does).
+  * Structs are passed through memory and were never affected.
+  * PR 128956, the return-value side, is little-endian only.
+  * check.sh asserts `dsra` in `tests/compat/vecarg.c` (n32 -O1/-O2/-Os,
+    n64 -O2), and the guest runs it at -O2 and -O1.
+  * On o2r5k (2026-12-18): guest tests 26/26. The same program built
+    without the patch prints `vecarg: FAIL 5`. Logs:
+    `o2_logs/gcc16_irix_compat/vecarg_p29/`.
+  * An unmodified 16.2.0 `mips64-linux-gnuabi64` build has the bug too, and
+    this patch fixes it there (`tmp/upstream/`, drafts for Bugzilla).
+* `30-irix-no-cfi-asm.diff` — `-fno-dwarf2-cfi-asm` is the IRIX default
+  (`SUBTARGET_OVERRIDE_OPTIONS` in `iris6.h`, next to patch 14's line).
+  Found in the C++ benchmark on o2r5k (2026-12-18); asked for by the user.
+  * `mips_option_override` turns the `.cfi_*` directives off only for PIC
+    code with `-mshared` (`TARGET_WRITABLE_EH_FRAME`). So `-mno-shared`, part
+    of the universal flag set, let gas build `.eh_frame`, and gas 2.23.2
+    encodes FDEs pc-relative (sdata4; CIE augmentations `zR`, `zPLR`).
+    libgcc and libstdc++ are PIC: GCC writes their tables, with absolute
+    addresses (`""`, `zPL`).
+  * A program with both kinds makes libgcc's `unwind-dw2-fde.c` use
+    `binary_search_mixed_encoding_fdes`, which decodes every FDE it visits.
+    The cxxbench `exc` test (static libstdc++) ran 15 % slower with
+    `-mno-shared` (e2/e0 0.841 at `-O3 -g`, universal set 0.854); with
+    `-fno-dwarf2-cfi-asm` 1.012 and 1.007, and the code was identical
+    (`o2_logs/cxxbench_r5k/`, `exc2/`, `exc3/`).
+  * An explicit `-fdwarf2-cfi-asm` still wins where `mips.cc` allows it.
+    The setting reaches `lto1` the same way. Code is unchanged; only the
+    unwind tables (and `.debug_frame`, which GCC then writes itself) differ.
+  * check.sh counts `.cfi_startproc` in `hello.cpp`'s assembly (0 at `-O2`,
+    with `-mno-shared` and with the universal set; > 0 with
+    `-fdwarf2-cfi-asm`) and asserts that static `-mno-shared` C++ programs
+    (with and without LTO) have no `R` augmentation; the guest runs both.
+    The toolchain before the patch emits 21 directives with `-mno-shared`
+    and links CIEs `""`, `zPL`, `zPLR` and `zR`.
+  * On o2r5k (2026-12-18): guest tests 28/28. `exc` with `-mno-shared` at
+    1.011 of `-O3 -g` (0.839 before), universal set 0.979 (0.852); e9 has
+    e7's instructions and e10 is e8's file. Logs:
+    `o2_logs/gcc16_irix_compat/cfi_p30/`, `o2_logs/cxxbench_r5k/exc4/`.
 * `patches/sysroot/` — applied to the staged sysroot by the build script.
   `01` hides `__restrict` macros from GCC; `02` gives GCC builtins for
   `fpclassify`/`isnan`/`isgreater`... (MIPSpro's use `__generic`),

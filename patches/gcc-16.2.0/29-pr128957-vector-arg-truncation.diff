@@ -1,0 +1,32 @@
+diff --git a/gcc/function.cc b/gcc/function.cc
+index 109821c..6be809d 100644
+--- a/gcc/function.cc
++++ b/gcc/function.cc
+@@ -3077,7 +3077,26 @@ assign_parm_setup_block (struct assign_parm_data_all *all,
+ 	      x = expand_shift (RSHIFT_EXPR, word_mode, x, by,
+ 				NULL_RTX, 1);
+ 	      x = force_reg (word_mode, x);
+-	      x = gen_lowpart_SUBREG (GET_MODE (mem), x);
++
++	      /* PR middle-end/128957: the logical shift leaves the
++		 upper bits zero.  Where truncating word_mode to the
++		 parameter's size is not a no-op (MIPS64: SImode values
++		 live sign-extended in 64-bit registers), a lowpart
++		 SUBREG of the shifted word is not a valid value of
++		 that size.  Truncate explicitly, as the branch above
++		 does, and take the lowpart of the result.  */
++	      scalar_int_mode imode;
++	      if (int_mode_for_mode (GET_MODE (mem)).exists (&imode)
++		  && GET_MODE_SIZE (imode) < UNITS_PER_WORD
++		  && !TRULY_NOOP_TRUNCATION_MODES_P (imode, word_mode))
++		{
++		  x = convert_to_mode (imode, x, 1);
++		  x = force_reg (imode, x);
++		  if (GET_MODE (mem) != imode)
++		    x = gen_lowpart_SUBREG (GET_MODE (mem), x);
++		}
++	      else
++		x = gen_lowpart_SUBREG (GET_MODE (mem), x);
+ 
+ 	      emit_move_insn (mem, x);
+ 	    }

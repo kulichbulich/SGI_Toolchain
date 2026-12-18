@@ -1,0 +1,20 @@
+diff --git a/gcc/config/mips/iris6.h b/gcc/config/mips/iris6.h
+index e9cffa3..e1b8be9 100644
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -203,6 +203,15 @@ along with GCC; see the file COPYING3.  If not see
+ #undef TARGET_LIBC_HAS_FUNCTION
+ #define TARGET_LIBC_HAS_FUNCTION mips_irix_libc_has_function
+ 
++/* IRIX 6.5 has POSIX mkdir (path, mode), access and fcntl (F_SETLKW).  For
++   libgcov this means: the missing directories of a .gcda path
++   (-fprofile-generate=DIR, GCOV_PREFIX) are created, instead of every file
++   being skipped with "profiling:...:Skip", and a .gcda file is locked while
++   a process merges its counters into it, so concurrent runs of a program
++   do not overwrite each other's.  */
++#undef TARGET_POSIX_IO
++#define TARGET_POSIX_IO
++
+ /* n32/n64 libm's __rcis and __dcis return cos (x) + i sin (x) as a complex
+    value; MIPSpro calls them for a sin/cos pair of one argument.  On an
+    R10000 __dcis takes about half the time of sin plus cos.  They give the

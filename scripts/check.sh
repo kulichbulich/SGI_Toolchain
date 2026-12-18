@@ -270,6 +270,146 @@ expect "without -rdynamic they stay local" \
     bash -c "'$CC' -O2 '$CT/rdynamic.c' -o '$W/nordynamic' &&
              ! '$PREFIX/bin/$T-readelf' -W --dyn-syms '$W/nordynamic' | grep -q ' rdynamic_probe$'"
 
+# --- -pthread (patch 26) -----------------------------------------------------------
+# The driver rejected it.  It must link libpthread, also into shared libraries,
+# and define _SGI_MP_SOURCE, without which the IRIX headers declare errno as
+# one global variable in every file that does not include <pthread.h>
+# (pthread.c has such functions above its #include <pthread.h>).  On IRIX,
+# libpthread restores that global on a thread switch to the value libc last
+# stored, so what is lost is an errno the program set itself: the guest runs
+# a control built without -pthread that must report the loss.
+echo "-pthread:"
+echo 'int f (void) { return 0; }' > "$W/ptlib.c"
+build pthread.n32 "$CC" -O2 -pthread "$CT/pthread.c"
+# C++: <errno.h> defines errno as itself, so <pthread.h> cannot fix it later.
+build pthread-cxx.n32 "$CXX" -O2 -pthread -x c++ "$CT/pthread.c"
+expect "-pthread: no reference to the global errno (only __oserror)" \
+    bash -c "! '$PREFIX/bin/$T-readelf' -W --dyn-syms '$OUT/pthread.n32' | grep -q ' errno$' &&
+             '$PREFIX/bin/$T-readelf' -W --dyn-syms '$OUT/pthread.n32' | grep -q ' __oserror$'"
+build pthread-nompsrc.n32 "$CC" -O2 "$CT/pthread.c" -lpthread
+expect "without -pthread the same file uses the global errno (control)" \
+    bash -c "'$PREFIX/bin/$T-readelf' -W --dyn-syms '$OUT/pthread-nompsrc.n32' | grep -q ' errno$'"
+expect "-pthread defines _REENTRANT and _SGI_MP_SOURCE" \
+    bash -c "'$CC' -pthread -dM -E -xc /dev/null > '$W/pthread-macros.txt' &&
+             grep -q '#define _REENTRANT 1' '$W/pthread-macros.txt' &&
+             grep -q '#define _SGI_MP_SOURCE 1' '$W/pthread-macros.txt'"
+expect "-pthread links libpthread.so (no -lpthread given)" \
+    bash -c "'$PREFIX/bin/$T-readelf' -d '$OUT/pthread.n32' | grep -q 'NEEDED.*libpthread.so'"
+expect "-shared -pthread records libpthread.so too" \
+    bash -c "'$CC' -shared -fPIC -pthread '$W/ptlib.c' -o '$W/libpt.so' &&
+             '$PREFIX/bin/$T-readelf' -d '$W/libpt.so' | grep -q 'NEEDED.*libpthread.so'"
+expect "g++ -pthread links" \
+    "$CXX" -O2 -pthread "$TESTS/hello.cpp" -o "$W/hello-cxx-pthread"
+
+# --- profile-guided optimization ---------------------------------------------------
+# libgcov writes .gcda files on IRIX at exit and merges runs (pgo.c runs on the
+# guest).  With TARGET_POSIX_IO (patch 27) it creates the missing directories
+# of the .gcda path (pgo.c lets it create two) and locks the file with fcntl
+# while it merges; the lock is checked here, as a reference to fcntl, because
+# a race between two exiting processes cannot be provoked reliably on a
+# uniprocessor.  Atomic counters (-fprofile-update=atomic, for threaded
+# programs) are inline 64-bit LL/SC on n32, no libatomic.
+echo "PGO:"
+build pgo.n32 "$CC" -O2 -fprofile-generate -dumpdir "$W/" "$CT/pgo.c"
+build pgo-atomic.n32 "$CC" -O2 -fprofile-generate -fprofile-update=atomic \
+    -dumpdir "$W/" "$CT/pgo.c"
+expect "atomic profile counters are lld/scd loops" \
+    bash -c "'$PREFIX/bin/$T-objdump' -d '$OUT/pgo-atomic.n32' | grep -qE '\slld\s'"
+expect "libgcov locks .gcda files (fcntl)" \
+    bash -c "'$PREFIX/bin/$T-readelf' --dyn-syms -W '$OUT/pgo.n32' | grep -qE ' fcntl$'"
+
+# --- branch-likely (patch 28) ----------------------------------------------------
+# The R10000 predicts every branch-likely taken, so a not-taken one is a
+# misprediction; patch 28 makes IRIX GCC avoid them when optimizing for speed,
+# for every -mtune.  -Os keeps them where the tuning allows, -mbranch-likely
+# still enables them, and -mfix-r10000 (implied by -march=r10000) still
+# works.  The libraries built with the toolchain follow the default.  MIPS IV
+# objects go to $M4.
+echo "branch-likely (patch 28):"
+BLRE='[[:space:]](beql|bnel|blezl|bgtzl|bltzl|bgezl|beqzl|bnezl|bc1tl|bc1fl)[[:space:]]'
+nbl() {     # nbl <file>: number of branch-likely instructions in its code
+    "$PREFIX/bin/$T-objdump" -d "$1" 2>/dev/null | grep -cE "$BLRE"
+}
+# bl <name> <flags...>: branch-likely count of branchlikely.c, or "error"
+bl() {
+    local name=$1; shift
+    if "$CC" -std=gnu17 "$@" -c "$CT/branchlikely.c" -o "$M4/$name" \
+            >"$M4/$name.log" 2>&1; then
+        nbl "$M4/$name"
+    else
+        echo error
+    fi
+}
+n=$(bl bl-n32.o -O2)
+expect "n32 -O2 (MIPS III): no branch-likely by default ($n)" test "$n" = 0
+n=$(bl bl-o32.o -O2 -mabi=32)
+expect "o32 -O2: none by default ($n)" test "$n" = 0
+n=$(bl bl-n64.o -O2 -mabi=64)
+expect "n64 -O2: none by default ($n)" test "$n" = 0
+n=$(bl bl-univ.o -O3 -funroll-loops -march=mips4 -mtune=r5000 -fno-schedule-insns)
+expect "universal flag set (-march=mips4 -mtune=r5000 -O3 -funroll-loops): none ($n)" test "$n" = 0
+n=$(bl bl-r10k.o -O2 -march=r10000)
+expect "-march=r10000 (implies -mfix-r10000) compiles, none ($n)" test "$n" = 0
+expect "-mfix-r10000 ll/sc loops keep their beqzl (the erratum workaround)" \
+    bash -c "printf 'int v;\\nint add (int x) { return __sync_fetch_and_add (&v, x); }\\n' |
+             '$CC' -O2 -march=r10000 -xc -c - -o '$M4/sync-r10k.o' &&
+             '$PREFIX/bin/$T-objdump' -d '$M4/sync-r10k.o' | grep -qE '[[:space:]]beqzl[[:space:]]'"
+n=$(bl bl-on.o -O2 -mbranch-likely)
+expect "-mbranch-likely still enables them ($n)" test "$n" -gt 0
+n=$(bl bl-os.o -Os -mtune=r5000)
+expect "-Os -mtune=r5000 keeps them, an annulled slot saves a nop ($n)" test "$n" -gt 0
+n=$(nbl "$libgcc")
+expect "libgcc (n32) has no branch-likely ($n)" test "$n" = 0
+n=$(nbl "$("$CC" -print-file-name=libstdc++.so)")
+expect "libstdc++.so (n32) has no branch-likely ($n)" test "$n" = 0
+build branchlikely.n32 "$CC" -O2 "$CT/branchlikely.c"
+build branchlikely-on.n32 "$CC" -O2 -mbranch-likely "$CT/branchlikely.c"
+
+# --- 4-byte vector arguments (patch 29, PR middle-end/128957) ----------------------
+echo "vector arguments (patch 29):"
+# vsh <flags...>: right-shift instructions in lt_v2hi of vecarg.c
+vsh() {
+    "$CC" -std=gnu17 "$@" -S -o - "$CT/vecarg.c" 2>/dev/null |
+        awk '/^lt_v2hi:/{p=1} p&&/\tdsr[al]\t/{print $1} p&&/\tjr\t/{exit}'
+}
+for o in -O1 -O2 -Os; do
+    v=$(vsh $o)
+    expect "n32 $o: vector argument extracted with dsra (${v:-none})" test "$v" = dsra
+done
+v=$(vsh -mabi=64 -O2)
+expect "n64 -O2: vector argument extracted with dsra (${v:-none})" test "$v" = dsra
+build vecarg.n32 "$CC" -O2 "$CT/vecarg.c"
+build vecarg-O1.n32 "$CC" -O1 "$CT/vecarg.c"
+
+# --- unwind tables (patch 30) ------------------------------------------------------
+# GCC writes .eh_frame itself (-fno-dwarf2-cfi-asm) for every compilation.
+# With .cfi_* directives, which -mno-shared used to turn on, gas 2.23.2 writes
+# pc-relative FDEs (CIE augmentations "zR", "zPLR"); libgcc and libstdc++
+# have absolute ones ("", "zPL"), and libgcc's unwinder searches a mix of
+# both slowly (C++ exceptions 15 % slower on an R5000 O2).
+echo "unwind tables (patch 30):"
+ncfi() {    # ncfi <flags...>: .cfi_startproc directives in hello.cpp's assembly
+    "$CXX" "$@" -S -o - "$TESTS/hello.cpp" 2>/dev/null | grep -c '^[[:space:]]*\.cfi_startproc'
+}
+for f in "-O2" "-O2 -mno-shared" \
+         "-O3 -funroll-loops -march=mips4 -mtune=r5000 -fno-schedule-insns -mno-shared"; do
+    n=$(ncfi $f)
+    expect "g++ $f: no .cfi directives ($n)" test "$n" = 0
+done
+n=$(ncfi -O2 -mno-shared -fdwarf2-cfi-asm)
+expect "-fdwarf2-cfi-asm still enables them with -mno-shared ($n)" test "$n" -gt 0
+augs() {    # augs <file>: the distinct CIE augmentation strings
+    "$PREFIX/bin/$T-readelf" --debug-dump=frames "$1" 2>/dev/null |
+        sed -n 's/^ *Augmentation: *"\(.*\)"$/\1/p' | sort -u | tr '\n' ' '
+}
+build eh-noshared.n32 "$CXX" -O2 -mno-shared -static-libstdc++ -static-libgcc "$TESTS/hello.cpp"
+build eh-noshared-lto.n32 "$CXX" -O2 -flto -mno-shared -static-libstdc++ -static-libgcc "$TESTS/hello.cpp"
+for p in eh-noshared.n32 eh-noshared-lto.n32; do
+    a=$(augs "$OUT/$p")
+    expect "$p: only absolute-address CIEs, no zR/zPLR (${a% })" \
+        bash -c "test -n '$a' && ! printf '%s' '$a' | grep -q R"
+done
+
 # --- guest runner -----------------------------------------------------------------
 # Expected output comes from the same sources built for the host.
 host_c=$(gcc -O2 "$TESTS/hello.c" -lm -o "$W/host-c" 2>/dev/null && "$W/host-c")
@@ -321,6 +461,17 @@ t stack-byte.n32       'stack byte: ok'
 t clz.n32              'clz: ok'
 t signal.n32           'signal: ok'
 t rdynamic.n32         'rdynamic: ok'
+t pthread.n32          'pthread: ok'
+t pthread-cxx.n32      'pthread: ok'
+t pthread-nompsrc.n32  'pthread: errno lost across a thread switch'
+t pgo.n32              'pgo: ok'
+t pgo-atomic.n32       'pgo: ok'
+t branchlikely.n32    'branchlikely: ok 2240181649'
+t branchlikely-on.n32 'branchlikely: ok 2240181649'
+t vecarg.n32          'vecarg: ok'
+t vecarg-O1.n32       'vecarg: ok'
+t eh-noshared.n32     '$host_cxx'
+t eh-noshared-lto.n32 '$host_cxx'
 if [ \$fail = 0 ]; then echo "ALL GUEST TESTS PASSED"; else echo "GUEST TESTS FAILED"; fi
 exit \$fail
 EOF

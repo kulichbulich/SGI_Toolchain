@@ -1,0 +1,33 @@
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -81,12 +81,30 @@
+    So make -mno-lxc1-sxc1 the default whenever pointers are 32 bits wide
+    (n32 and o32).  n64 keeps the instructions, because there the address
+    really is a 64-bit sum.  An explicit -mlxc1-sxc1 still enables them.  */
++
++/* Unwind tables: let GCC write .eh_frame itself (-fno-dwarf2-cfi-asm) for
++   every compilation, as it already does for PIC code.
++
++   mips.cc leaves .eh_frame to the assembler (.cfi_* directives) unless the
++   code is PIC with -mshared, so -mno-shared turned the directives on.  gas
++   2.23.2 encodes those FDEs pc-relative (sdata4, CIE augmentations "zR"
++   and "zPLR"), while GCC's own tables, and with them libgcc's and
++   libstdc++'s, use absolute addresses ("" and "zPL").  A program with both
++   kinds makes libgcc's unwinder search its FDEs with
++   binary_search_mixed_encoding_fdes, which decodes every entry it visits
++   instead of comparing raw addresses.  A C++ program throwing exceptions
++   ran 15 % slower with -mno-shared than without on an R5000 O2 (-O3 -g,
++   static libstdc++); with -fno-dwarf2-cfi-asm it was as fast as without
++   -mno-shared, with the same code.  An explicit -fdwarf2-cfi-asm still
++   gets the directives where mips.cc allows them.  */
+ #undef SUBTARGET_OVERRIDE_OPTIONS
+ #define SUBTARGET_OVERRIDE_OPTIONS					\
+   do									\
+     {									\
+       if (mips_abi != ABI_64 && !OPTION_SET_P (mips_lxc1_sxc1))	\
+ 	mips_lxc1_sxc1 = 0;						\
++      if (!OPTION_SET_P (flag_dwarf2_cfi_asm))				\
++	flag_dwarf2_cfi_asm = 0;					\
+     }									\
+   while (0)
+ 

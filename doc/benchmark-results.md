@@ -22,6 +22,7 @@ unless a row says GCC 9.2 or clang.
 - [One flag set for both CPUs (2026-12-14)](#one-flag-set-for-both-cpus-2026-12-14)
 - [GCC 9.2 against GCC 15.2 (2026-12-14)](#gcc-92-against-gcc-152-2026-12-14)
 - [GCC 15.2, 15.3 and 16.2 (2026-12-16)](#gcc-152-153-and-162-2026-12-16)
+- [GCC 16.2 on real programs: SGUG-RSE packages, Chocolate Doom and C++ (2026-12-17/18)](#gcc-162-on-real-programs-sgug-rse-packages-chocolate-doom-and-c-2026-121718)
 - [R5000 against R10000, same binaries](#r5000-against-r10000-same-binaries)
 - [Why MIPSpro's matmul is 2× faster](#why-mipspros-matmul-is-2-faster)
 - [Sources](#sources)
@@ -374,9 +375,38 @@ round 1):
 | m.r5m (MIPSpro) | 1.124 | 1.068 | 1.096 | 1.068 |
 | u.m3 | 1.087 | 1.075 | 1.081 | 1.075 |
 
-Round 2 on the R5000 (u.t5ns against u.sb1ns, u.t10ns, u.t7ns, u.t10sp) has
-not been run; it decides between `-mtune=r5000` and `-mtune=sb1` for the
-universal set.
+**R5000, round 2** (2026-12-18, 144 runs, all checks OK, MP3 bit-identical
+everywhere; the round-1 references reproduce within 1.5 %):
+
+| variant | lame s | kern s | dhry | whet | linp | strm | geomean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| g.base | 62.79 | 5.69 | 246.4 | 140.6 | 24.41 | 75.0 | 1.000 |
+| u.t5 | **54.96** | 4.24 | 266.0 | 150.6 | **32.80** | 84.2 | **1.178** |
+| **u.t5ns** | 55.99 | 4.22 | 266.0 | 150.4 | 29.49 | 85.7 | **1.158** |
+| u.t10sp | 56.98 | 4.11 | 266.0 | 150.8 | 29.10 | 85.7 | 1.158 |
+| u.t10 | 56.37 | **4.10** | 264.7 | 150.6 | 28.17 | 85.7 | 1.153 |
+| u.t10ns | 57.89 | 4.14 | 263.5 | 150.6 | 29.10 | 85.7 | 1.151 |
+| u.t7ns | 55.78 | 4.32 | 262.3 | 151.3 | 29.10 | 85.7 | 1.150 |
+| u.sb1ns | 58.04 | 4.80 | 255.2 | 150.8 | 28.17 | 85.7 | 1.111 |
+
+Linpack spreads by 10–15 % between rounds on the R5000 (u.t5 30.31–34.88,
+u.t5ns 28.72–32.55 MFLOPS; both had 33.0 in round 1). Without linpack, u.t5
+and u.t5ns are level (1.148).
+
+**Both machines, round 2:**
+
+| variant | R5000 | R10000 | both | worse of the two |
+| --- | --- | --- | --- | --- |
+| **u.t5ns** | 1.158 | 1.134 | **1.146** | **1.134** |
+| u.t10sp | 1.158 | 1.126 | 1.142 | 1.126 |
+| u.t10ns | 1.151 | 1.127 | 1.139 | 1.127 |
+| u.t10 | 1.153 | 1.120 | 1.136 | 1.120 |
+| u.t7ns | 1.150 | 1.122 | 1.136 | 1.122 |
+| u.t5 | 1.178 | 1.092 | 1.134 | 1.092 |
+| u.sb1ns | 1.111 | 1.132 | 1.121 | 1.111 |
+
+u.t5ns leads both rounds and is the universal set. u.sb1ns, level with it on
+the R10000, loses 4 % on the R5000 (lame +3.7 %, kernels +14 %).
 
 ## GCC 9.2 against GCC 15.2 (2026-12-14)
 
@@ -439,6 +469,126 @@ run 1's 16.2 binaries:
   runs (79.2–82.1 for the same binary).
 
 16.2 is the fastest version, and the compatibility patches cost nothing.
+
+## GCC 16.2 on real programs: SGUG-RSE packages, Chocolate Doom and C++ (2026-12-17/18)
+
+SGI_Toolchain 16.2.0-1 plus the fixes these runs found (patches 23–25 and
+sysroot 03 for the packages, 23–27 for Doom), against GCC 9.2, the compiler
+of the SGUG-RSE packages. 3 rounds (5 in mips3b), interleaved, medians;
+every output checked. Variants:
+
+| | Flags |
+| --- | --- |
+| B | `-std=gnu11 -O3 -g` (SGUG's flags, MIPS III) |
+| C | `-std=gnu11 -march=mips4 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops -mno-shared -flto -ffp-contract=off` (the universal set) |
+| Bnbl, Cnbl | B or C + `-mno-branch-likely` |
+| D | SGUG-RSE 0.0.7beta's own binaries (GCC 9.2, `-O3 -g`) |
+| E (Doom) | GCC 9.2 cross compiler, B's flags |
+| U3 (Doom) | `-std=gnu11 -march=mips3 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops -mno-shared -flto` |
+| U4 (Doom) | U3 + `-mno-branch-likely` |
+| U8 (Doom) | U3 with `-mtune=sb1` |
+| U11 (Doom) | `-std=gnu11 -march=mips3 -mtune=r5000 -O2 -mno-shared -mno-branch-likely -flto` |
+| U10, U12, U13 (Doom) | U4 with `-O2`; U11 with `-fno-schedule-insns`; U4 without `-funroll-loops` |
+
+**SGUG-RSE packages** (zstd 1.4.4 `-3`/`-19`/`-t`, sqlite 3.29.0
+speedtest1, five Lua 5.3.5 scripts, libjpeg-turbo 2.0.2 compress and
+decompress; geomean speed over 11 metrics, > 1 = first faster):
+
+| ratio | R5000 (o2r5k) | R10000 (o2r10k) |
+| --- | ---: | ---: |
+| B/D | 1.023 | 1.028 |
+| C/D | 1.079 | 1.041 |
+| **Cnbl/D** | **1.081** | **1.075** |
+| Bnbl/B | 0.997 | 1.011 |
+| Cnbl/C | 1.001 | 1.033 |
+
+zstd decompression is the one test where every GCC 16.2 variant is slower
+than SGUG's GCC 9.2 (R5000: B 1.3 %, C 7.5 %, Cnbl 6.1 %).
+
+- On the R10000 the cause was branch-likely (the zd section of
+  `sgug_compare/README.md`).
+- On the R5000 (`zs1`, 5 rounds) each variant takes one flag out of Cnbl.
+  Without `-flto`, zd is 3.9 % faster (6.93 against 7.20 s; SGUG 6.74 s).
+  Without unrolling, with `-march=mips3`, or with the first scheduling pass
+  on, it is 1.1–1.6 % faster. `-mno-shared` and `-mtune=r5000` make no
+  difference.
+- With LTO the zstd sequence decoder is inlined into one 20 KB function.
+  Why that is slower was not investigated.
+
+**Chocolate Doom** (`-timedemo` demo1–3 of `doom1.wad`, fps; geomean over
+the demos, relative to E on the same machine):
+
+| variant | R5000 (r5k1) | R10000 |
+| --- | ---: | ---: |
+| B | 1.029 | 0.954 (lto1) |
+| C | 1.207 | 1.140 (lto1) |
+| Cnbl | 1.220 | 1.153 (lto1) |
+| C + PGO | 1.267 | 1.169 (lto1) |
+| U3 | 1.221 | 1.111 (mips3b) |
+| U4 | 1.207 | 1.152 (mips3b) |
+| U8 | 1.136 | 1.153 (mips3b) |
+| U11 | 1.056 | 1.155 (mips3b) |
+
+- Compare rows of different runs with care: M3 (`-march=mips3 -mtune=r5000
+  -O3 -funroll-loops -flto`) measured 1.051 against E in one R10000 run and
+  1.098 in another.
+- **On the R10000, U4, U8 and U11 are level; on the R5000, U8 loses 5.9 %
+  and U11 12.6 % against U4.** For a MIPS III binary for both CPUs, U4 is the
+  best measured ("both" 1.179, U3 1.165, U8 1.144, U11 1.104).
+- **What the 12.6 % of U11 is made of** (r5k2, R5000 only, geomean of the
+  per-demo fps ratios): the first scheduling pass costs 7.9 % (U11/U12
+  0.921), taking out `-funroll-loops` at `-O3` 6.3 % (U13/U4 0.937), and
+  `-O2` instead of `-O3` without unrolling nothing (U12/U13 1.013). Unrolling
+  pays only at `-O3`: at `-O2` it costs 5.0 % (U10/U12 0.950). The best `-O2`
+  variant, U12, is 5.1 % behind U4. On the R10000 the scheduling pass costs
+  1.4 % (U2/U3 0.986 in mips3a).
+- **Caution: on the R5000, Doom is sensitive to code placement.** The 11 %
+  between U10 and U4 is not `-O3`'s passes (r5k3–r5k5). Each of six single
+  `-O3` flags added to U10 recovered all of it. Three others, and
+  `-falign-functions=64`, left it as slow, although the drawing code is the
+  same in all of these builds. Differences of about 10 % between two R5000
+  Doom builds, like the ones above, can therefore be placement. The R10000
+  did not show this.
+- MIPS IV gives Doom nothing: with the same other flags, U3/C is 1.012 on the
+  R5000 and 0.987 on the R10000.
+- PGO (C + PGO against C) gives 4.9 % on the R5000 and 2.5 % on the R10000,
+  with a profile trained on the R10000.
+
+**C++** (R5000 only, 2026-12-18, `cxxbench_r5k/`): five C++98 programs:
+- a ray tracer;
+- STL containers and strings;
+- abstraction (iterators, functors);
+- object churn with virtual calls and `new`/`delete`;
+- exceptions (10,000 throws through 8–15 frames with destructors).
+
+GCC 16.2 links libstdc++ statically. SGUG's GCC 9.2 (`-O3 -g`) and MIPSpro
+7.4.4m (`-n32 -mips4 -r5000 -O3 -IPA` with the IEEE-safe options) were built
+on the O2. User CPU speed relative to GCC 9.2, 3 rounds, all outputs
+correct:
+
+| program | GCC 16.2 `-O3 -g` | universal set | U4 (MIPS III) | MIPSpro |
+| --- | ---: | ---: | ---: | ---: |
+| ray | 0.986 | 1.120 | 1.041 | 1.034 |
+| cont | 1.140 | 1.142 | 1.138 | 0.868 |
+| abst | 0.971 | 1.253 | 1.325 | 1.390 |
+| objs | 1.722 | 1.720 | 1.723 | 1.172 |
+| exc | 1.206 | 1.021 | 1.021 | 1.629 |
+| **geomean** | **1.178** | **1.230** | **1.225** | **1.190** |
+
+- `objs` is 72 % faster with GCC 16 whatever the flags. The compiler and
+  its library are both newer, and their shares were not separated.
+- The universal set costs 15 % on exceptions against `-O3 -g`. All of it is
+  `-mno-shared` (0.842 alone, 3 rounds). With `-fno-dwarf2-cfi-asm` added,
+  the universal set's `exc` is at 1.007 and `-O3 -g -mno-shared`'s at 1.012
+  (`exc2/`, `exc3/`). Patch 30 makes that switch the default: 0.979 and
+  1.011 without it (`exc4/`; e10 is the same file as the 1.007 build, see
+  below).
+  - `-mno-shared` makes gas write `.eh_frame` with `sdata4` addresses.
+  - libstdc++/libgcc's tables use absolute ones.
+  - Mixed encodings send libgcc's unwinder to its slow FDE search.
+  - The universal-set build ran at 1.007 in exc3 and at 0.979 in exc4, as
+    the same file, with rounds within 0.1 % in each run. An identical
+    binary can move by about 3 % between uploads on the R5000.
 
 ## R5000 against R10000, same binaries
 
@@ -506,13 +656,32 @@ are relative to each project.
   PGO scripts).
 - `o2_logs/sgi_benchmark/flag_tuning_universal/`: the universal flag set and
   the GCC 9.2 comparison, `README.md`, `res_r5k/`, `res_r10k/`, `res2_r10k/`,
-  `res3_r10k/`, `res4_r10k/`, `scripts/`.
+  `res2_r5k/` (R5000 round 2, 2026-12-18), `res3_r10k/`, `res4_r10k/`,
+  `scripts/`.
 - `o2_logs/sgi_benchmark/o2-r10k/`, `o2-r10k-fix/`, `r5k-20261214/`: the raw
   suite runs.
 - `o2_logs/gcc16_irix_compat/`: the GCC version comparison and the IRIX
   compatibility tests (2026-12-16), `README.md`, `speed/res_r10k.md` (run 1),
   `speed/res2_r10k.md` (run 2), build scripts.
-- `HANDOFF.md`: state of the unfinished universal tuning.
+- `o2_logs/sgug_compare/`: GCC 16.2 against the SGUG-RSE packages
+  (2026-12-17/18), `README.md`, `res1/`–`res3/` (R10000), `res_r5k/`
+  (R5000), `zd/` (zstd decompression and branch-likely), `scripts/`.
+- `o2_logs/sgug_compare/doom/`: Chocolate Doom, GCC 16.2 against GCC 9.2,
+  PGO, LTO and the MIPS III search (2026-12-18), `README.md`, `summary.txt`,
+  `summary-pgo1.txt`, `lto1-summary.txt`, `mips3a-summary.txt`,
+  `mips3b-summary.txt`, `r5k1-summary.txt` and `r5k2-summary.txt` (R5000;
+  r5k2 is the split of U11), `scripts/`.
+- `o2_logs/r5k_2026-12-18/`: the R5000 run of 2026-12-18 (RTC, SGUG-RSE
+  install, compiler tests, the benchmark chain).
+- `o2_logs/sgug_compare/zs1/`: zstd decompression on the R5000, one flag of
+  Cnbl at a time (2026-12-18).
+- `o2_logs/sgug_compare/doom/r5k3/`, `r5k4/`: Doom `-O2` against `-O3` on
+  the R5000; `emu_r4400/`: the R4400 instruction count in the iris
+  emulator.
+- `o2_logs/cxxbench_r5k/`: the C++ suite on the R5000; `exc2/` and `exc3/`
+  split the exception cost of the universal set, `exc4/` times patch 30.
+- `o2_logs/sgi_benchmark/pr78176_r10k/`, `pr78176_r5k/`: the cost of
+  `-mno-lxc1-sxc1` (GCC 15.2 on the R10000, GCC 16.2 on the R5000).
 
 **SGI_Benchmark** (`../SGI_Benchmark` from this repository):
 
