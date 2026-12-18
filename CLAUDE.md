@@ -312,6 +312,31 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
     `-mno-shared` and the universal set, 1.25× faster than MIPSpro (was
     1.35× slower). Logs: `o2_logs/gcc16_irix_compat/dwarfregs_p31/`,
     `o2_logs/cxxbench_r5k/exc6/`.
+* `32-mips-open-code-bswap.diff` — `__builtin_bswap32/64` are expanded
+  inline on MIPS without `wsbh` (MIPS I–IV, MIPS32/64 release 1). Found by
+  profiling zstd decompression on o2r5k (2026-12-18): 17–18 % of it was
+  libgcc's `__bswapsi2`/`__bswapdi2`, in SGUG's GCC 9.2 build as well.
+  * `mips.h` `ISA_OPEN_CODE_BSWAP` (no `wsbh`, not MIPS16); `mips.cc`
+    `mips_expand_bswap` writes shifts, ANDs and ORs: SImode in 9
+    instructions, DImode with two masks (`0x00ff00ff00ff00ff`,
+    `0x0000ffff0000ffff`) in three stages, the masks hoisted out of loops.
+  * `mips.md`: `bswapsi2` also under `ISA_OPEN_CODE_BSWAP`; `bswapdi2` is
+    a `define_expand` (64-bit, `wsbh` or open-coded); the old
+    `define_insn_and_split` for `dsbh` is `*bswapdi2_dsbh`. HImode already
+    used shifts; o32 DImode goes through `expand_doubleword_bswap`.
+  * With the optab present, GCC's bswap pass also turns hand-written byte
+    assembly into the expansion (sqlite 12–14 cold functions, libjpeg 5–7,
+    Doom 19 of 3873 small ones; lua none).
+  * check.sh: no `__bswap` call at `-O2` in n32, o32 and n64, at `-Os` and
+    with the universal set; `tests/compat/bswap.c` (16/32/64-bit and a
+    sign-extended 32-bit swap against a byte-by-byte reference) for n32 and
+    o32; the guest runs both. Against the toolchain before the patch the 5
+    "no call" checks fail.
+  * On o2r5k: guest tests 32/32. zstd decompression 1.240× faster with the
+    universal set and 1.223× with `-O3 -g` (5 rounds; was 6.3 % slower than
+    SGUG's binary, now 16 % faster), compression 1.10–1.12×; zstd text
+    +1.7–2.3 %. Logs: `o2_logs/gcc16_irix_compat/bswap_p32/`,
+    `o2_logs/sgug_compare/bswap1/`.
 * `patches/sysroot/` — applied to the staged sysroot by the build script.
   `01` hides `__restrict` macros from GCC; `02` gives GCC builtins for
   `fpclassify`/`isnan`/`isgreater`... (MIPSpro's use `__generic`),

@@ -131,6 +131,16 @@ compatibility patches cost nothing; whetstone even gains 4 % because
 `sin(x)*cos(x)` now calls libm's `__dcis` as MIPSpro does. Details:
 [benchmark-results.md](benchmark-results.md#gcc-152-153-and-162-2026-12-16).
 
+**Byte swaps are inline in SGI_Toolchain (patch 32).** MIPS III and IV have
+no byte-swap instruction (`wsbh` came with MIPS32r2), so other GCCs, SGUG's
+GCC 9.2 included, call libgcc's `__bswapsi2`/`__bswapdi2` for
+`__builtin_bswap32/64` and the byte-order macros built on them. That was
+17–18 % of zstd decompression on the R5000 (`o2_logs/profiling_r5k/`).
+SGI_Toolchain expands them into shifts and masks (9 instructions for 32
+bits): zstd decompression became 1.240× faster with the universal set and
+1.223× with `-O3 -g`, compression 1.10–1.12× (R5000, 5 rounds,
+`o2_logs/sgug_compare/bswap1/`).
+
 ## The flags one by one
 
 ### `-march=mips4`: the biggest single gain on MIPS IV machines
@@ -538,13 +548,6 @@ MIPSpro 55.9 s. Both were 14–15 % faster than the suite builds.
   differs. Measure on the machine you care about.
 
 ## Open questions
-
-- **Byte swaps are library calls on MIPS III/IV.** The ISA has no byte-swap
-  instruction (`wsbh` came with MIPS32r2). So `__builtin_bswap32/64`, and
-  the byte-order macros built on it, call libgcc's `__bswapsi2` and
-  `__bswapdi2`. That is 17–18 % of zstd decompression on the R5000, in
-  SGUG's GCC 9.2 build as well (`o2_logs/profiling_r5k/`). An inline
-  expansion in the compiler would remove the calls; it has not been tried.
 
 - **Code placement on the R5000.** In Doom, `-O2 -funroll-loops` was 11 %
   slower than `-O3 -funroll-loops` on the R5000. Six of nine single `-O3`

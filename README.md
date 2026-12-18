@@ -36,6 +36,11 @@ here (the sysroot with two header fixes). What this repository adds:
   unpatched unwinder, which walked all 189 MIPS register columns for every
   frame; on an R5000 O2 that is 1.25× faster than MIPSpro 7.4
   (`31-irix-dwarf-frame-registers.diff`).
+* **Byte swaps are inline.** MIPS III and IV have no byte-swap instruction,
+  so `__builtin_bswap32/64` and the byte-order macros built on them called
+  libgcc. They are now a few shifts and masks
+  (`32-mips-open-code-bswap.diff`); zstd decompresses 22–24 % faster on an
+  R5000 O2.
 * **Relocatable.** The sysroot sits inside the toolchain and the IRIX specs
   find `crt1.o`, `crtn.o` and `/usr/lib32/mips3` through the driver's sysroot
   (`patches/gcc-16.2.0/10-irix-relocatable-sysroot.diff`). Unpack the

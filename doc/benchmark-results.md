@@ -503,7 +503,8 @@ decompress; geomean speed over 11 metrics, > 1 = first faster):
 | Cnbl/C | 1.001 | 1.033 |
 
 zstd decompression is the one test where every GCC 16.2 variant is slower
-than SGUG's GCC 9.2 (R5000: B 1.3 %, C 7.5 %, Cnbl 6.1 %).
+than SGUG's GCC 9.2 (R5000: B 1.3 %, C 7.5 %, Cnbl 6.1 %). Patch 32 (below)
+turns that around.
 
 - On the R10000 the cause was branch-likely (the zd section of
   `sgug_compare/README.md`).
@@ -512,8 +513,24 @@ than SGUG's GCC 9.2 (R5000: B 1.3 %, C 7.5 %, Cnbl 6.1 %).
   Without unrolling, with `-march=mips3`, or with the first scheduling pass
   on, it is 1.1–1.6 % faster. `-mno-shared` and `-mtune=r5000` make no
   difference.
-- With LTO the zstd sequence decoder is inlined into one 20 KB function.
-  Why that is slower was not investigated.
+- With LTO the zstd sequence decoder is inlined into one 20.7 KB function.
+  A profile (`o2_logs/profiling_r5k/`, one run each) puts 216 ms (6.4 %)
+  more in it than in the separate function of the build without LTO (3598
+  against 3382 ms), on `$sp` loads and stores, calls and branches: the
+  merged function spills more (528 `$sp` loads against 157).
+- 17–18 % of zd in every build, SGUG's included, was libgcc's
+  `__bswapsi2`/`__bswapdi2`: MIPS III/IV have no byte-swap instruction.
+  **Patch 32** expands `__builtin_bswap32/64` inline (`bswap1/`, R5000, 5
+  rounds, median user seconds, all outputs identical):
+
+  | test | K31 | K32 | KB31 | KB32 | D | K31/K32 | KB31/KB32 | D/K32 |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | zd | 6.50 | 5.24 | 6.31 | 5.16 | 6.09 | **1.240** | **1.223** | 1.162 |
+  | zc3 | 6.36 | 5.70 | 6.26 | 5.68 | 6.40 | 1.116 | 1.102 | 1.123 |
+
+  K = the universal set + `-mno-branch-likely`, KB = `-O3 -g`; 31 = patches
+  23–31, 32 = with patch 32; D = SGUG's binary. zd was 6.3 % slower than
+  SGUG's (D/K31 0.937) and is now 16 % faster. zstd's text grows 1.7–2.3 %.
 
 **Chocolate Doom** (`-timedemo` demo1–3 of `doom1.wad`, fps; geomean over
 the demos, relative to E on the same machine):
@@ -693,6 +710,8 @@ are relative to each project.
   `exc5/` the shared `libstdc++.so`, `exc6/` patch 31.
 - `o2_logs/profiling_r5k/`: PC-sampling profiles on the R5000 (a profiler
   that works with GNU ld output: SpeedShop's `ssrun` crashes on it).
+- `o2_logs/gcc16_irix_compat/bswap_p32/`, `o2_logs/sgug_compare/bswap1/`:
+  patch 32 (inline byte swaps), its tests and the zstd timing.
 - `o2_logs/sgi_benchmark/pr78176_r10k/`, `pr78176_r5k/`: the cost of
   `-mno-lxc1-sxc1` (GCC 15.2 on the R10000, GCC 16.2 on the R5000).
 

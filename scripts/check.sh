@@ -434,6 +434,21 @@ n=$("$CXX" -O2 -S -o - "$CT/eh_regs.cpp" 2>/dev/null |
     awk '/^_ZL6middleld:/ { f = 1 } /^main:/ { f = 0 } f && /sdc1\t\$f(20|22|24|26|28|30),|\tsd\t\$(1[6-9]|2[0-3]|fp),/' | wc -l)
 expect "eh_regs.cpp: middle() saves all 15 callee-saved registers ($n)" test "$n" = 15
 
+# --- byte swaps (patch 32) ----------------------------------------------------------
+# MIPS before release 2 has no wsbh: __builtin_bswap32/64 called libgcc's
+# __bswapsi2/__bswapdi2 (17 % of zstd decompression on an R5000).  They are
+# now expanded inline with shifts and masks.
+echo "byte swaps (patch 32):"
+printf 'unsigned f32 (unsigned x) { return __builtin_bswap32 (x); }\nunsigned long long f64 (unsigned long long x) { return __builtin_bswap64 (x); }\n' \
+    > "$W/bswap1.c"
+for f in "-O2" "-O2 -mabi=32" "-O2 -mabi=64" "-Os" \
+         "-O3 -funroll-loops -march=mips4 -mtune=r5000 -fno-schedule-insns -mno-shared"; do
+    n=$("$CC" $f -S -o - "$W/bswap1.c" 2>/dev/null | grep -c '__bswap')
+    expect "$f: no __bswapsi2/__bswapdi2 call ($n)" test "$n" = 0
+done
+build bswap.n32 "$CC" -O2 "$CT/bswap.c"
+build bswap.o32 "$CC" -mabi=32 -O2 "$CT/bswap.c"
+
 # --- guest runner -----------------------------------------------------------------
 # Expected output comes from the same sources built for the host.
 host_c=$(gcc -O2 "$TESTS/hello.c" -lm -o "$W/host-c" 2>/dev/null && "$W/host-c")
@@ -498,6 +513,8 @@ t eh-noshared.n32     '$host_cxx'
 t eh-noshared-lto.n32 '$host_cxx'
 t eh-regs.n32         'eh regs: ok'
 t eh-regs-static.n32  'eh regs: ok'
+t bswap.n32           'bswap: ok'
+t bswap.o32           'bswap: ok'
 if [ \$fail = 0 ]; then echo "ALL GUEST TESTS PASSED"; else echo "GUEST TESTS FAILED"; fi
 exit \$fail
 EOF
