@@ -1,0 +1,28 @@
+--- a/gcc/config/mips/iris6.h	2026-12-18 20:41:37.786058602 +0100
++++ b/gcc/config/mips/iris6.h	2026-12-18 20:41:37.786521420 +0100
+@@ -66,6 +66,25 @@
+ #undef  DWARF_FRAME_RETURN_COLUMN
+ #define DWARF_FRAME_RETURN_COLUMN (FP_REG_LAST + 1)
+ 
++/* Columns the unwinder tracks.  libgcc's unwinder walks all of them for
++   every frame it steps through (uw_update_context_1, uw_install_context_1,
++   copying _Unwind_Context), and the MIPS default, FIRST_PSEUDO_REGISTER, is
++   188: for C++ exceptions that loop was 39 % of the time of a throw on an
++   R5000.  IRIX code saves only GPRs and FPRs (columns 0-63) and the return
++   address in DWARF_FRAME_RETURN_COLUMN (64).  Columns beyond the range are
++   ignored by execute_cfa_program (UNWIND_COLUMN_IN_RANGE).
++
++   The range must still contain two more columns:
++   - 65 (LO): HI is DWARF register 64 too, and it is HI's entry in
++     dwarf_reg_size_table that gives column 64 its 8 bytes (the n32
++     prologue saves $31 with sd).  Without it the column would get Pmode's
++     4 bytes, and the unwinder would read the upper half of the saved
++     address.
++   - 66, DWARF_ALT_FRAME_RETURN_COLUMN: __builtin_init_dwarf_reg_size_table
++     always writes its size, so the table must have an entry for it.  */
++#undef  DWARF_FRAME_REGISTERS
++#define DWARF_FRAME_REGISTERS DWARF_ALT_FRAME_RETURN_COLUMN
++
+ /* PR target/78176.  lwxc1, ldxc1, swxc1 and sdxc1 add their base and index
+    registers in 64 bits.  GCC describes that address as (plus:SI ...) and
+    builds the two halves with 32-bit wrapping arithmetic (addu/subu), so it

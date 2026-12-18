@@ -586,9 +586,19 @@ correct:
   - `-mno-shared` makes gas write `.eh_frame` with `sdata4` addresses.
   - libstdc++/libgcc's tables use absolute ones.
   - Mixed encodings send libgcc's unwinder to its slow FDE search.
-  - The universal-set build ran at 1.007 in exc3 and at 0.979 in exc4, as
-    the same file, with rounds within 0.1 % in each run. An identical
-    binary can move by about 3 % between uploads on the R5000.
+  - The universal-set build ran at 1.007 in exc3, 0.979 in exc4 and 1.004
+    in exc6, as the same file, with rounds within 0.1 % in each run. An
+    identical binary can move by about 3 % between uploads on the R5000.
+- **Patch 31 makes throwing 1.68× faster** (`exc6/`, user time against `-O3
+  -g` before the patch, 3 rounds): `-O3 -g` 1.674, `-O3 -g -mno-shared`
+  1.681, universal set 1.679, MIPSpro 1.346. GCC was 1.35× slower than
+  MIPSpro at throwing and is now 1.25× faster (9.78 against 12.20 s).
+  - A profile (`o2_logs/profiling_r5k/`) put 36 % of a throw in libgcc's
+    `uw_update_context_1`, whose loop walks every DWARF register column
+    (189 on MIPS) for every frame. IRIX code uses 67.
+- With the shared `libstdc++.so` (`exc5/`), `-mno-shared` costs nothing
+  (1.002 against `-O3 -g`, also before patch 30), and the static library
+  is 3.3 % faster.
 
 ## R5000 against R10000, same binaries
 
@@ -679,7 +689,10 @@ are relative to each project.
   the R5000; `emu_r4400/`: the R4400 instruction count in the iris
   emulator.
 - `o2_logs/cxxbench_r5k/`: the C++ suite on the R5000; `exc2/` and `exc3/`
-  split the exception cost of the universal set, `exc4/` times patch 30.
+  split the exception cost of the universal set, `exc4/` times patch 30,
+  `exc5/` the shared `libstdc++.so`, `exc6/` patch 31.
+- `o2_logs/profiling_r5k/`: PC-sampling profiles on the R5000 (a profiler
+  that works with GNU ld output: SpeedShop's `ssrun` crashes on it).
 - `o2_logs/sgi_benchmark/pr78176_r10k/`, `pr78176_r5k/`: the cost of
   `-mno-lxc1-sxc1` (GCC 15.2 on the R10000, GCC 16.2 on the R5000).
 

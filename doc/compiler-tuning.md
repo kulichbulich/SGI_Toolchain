@@ -52,9 +52,13 @@ speed relative to the baseline on the same machine. Higher is better.
   15 % on exceptions, all of it from `-mno-shared`. **SGI_Toolchain gives
   it back since patch 30** (`-fno-dwarf2-cfi-asm` by default; see
   [`-mno-shared`](#-mno-shared-direct-calls-in-executables)). On exceptions
-  MIPSpro is 1.35× faster than GCC 16.2 at `-O3 -g`, and 1.6× faster than
-  GCC 9.2. Those builds linked libstdc++ statically; `-mno-shared` with a
-  dynamically linked `libstdc++.so` has not been tested.
+  MIPSpro was 1.35× faster than GCC 16.2 at `-O3 -g`, and 1.6× faster than
+  GCC 9.2. **Since patch 31 GCC throws 1.68× faster than before and 1.25×
+  faster than MIPSpro**, with every flag set: libgcc's unwinder walked all
+  189 DWARF register columns of MIPS for every frame, and now walks the 67
+  IRIX code can use (`exc6/`). Those builds linked libstdc++ statically.
+  With the shared `libstdc++.so`, `-mno-shared` works and costs nothing,
+  and the static library is 3.3 % faster (`exc5/`).
 - **SGI_Toolchain already avoids the indexed FP loads (`lwxc1`).** Patch 14
   makes `-mno-lxc1-sxc1` its default for 32-bit pointers. With another GCC,
   add the switch on MIPS IV. See [Correctness traps](#correctness-traps).
@@ -535,22 +539,33 @@ MIPSpro 55.9 s. Both were 14–15 % faster than the suite builds.
 
 ## Open questions
 
+- **Byte swaps are library calls on MIPS III/IV.** The ISA has no byte-swap
+  instruction (`wsbh` came with MIPS32r2). So `__builtin_bswap32/64`, and
+  the byte-order macros built on it, call libgcc's `__bswapsi2` and
+  `__bswapdi2`. That is 17–18 % of zstd decompression on the R5000, in
+  SGUG's GCC 9.2 build as well (`o2_logs/profiling_r5k/`). An inline
+  expansion in the compiler would remove the calls; it has not been tried.
+
 - **Code placement on the R5000.** In Doom, `-O2 -funroll-loops` was 11 %
   slower than `-O3 -funroll-loops` on the R5000. Six of nine single `-O3`
   flags, added to `-O2`, each recovered all of it, and so did unrelated
   changes. Three flags and `-falign-functions=64` left it as slow. The drawing
   code is identical in all of these builds, so the difference is where code
   and data land, probably in the caches (2-way L1, direct-mapped 1 MB L2),
-  and not missing passes. Which functions slow down has not been profiled.
-  Until then, treat a difference of up to about 10 % between two R5000 Doom
-  builds as possible placement noise. That includes the `-fno-schedule-insns`
-  and `-funroll-loops` effects measured on Doom
-  (`o2_logs/sgug_compare/doom/`, r5k3–r5k5).
+  and not missing passes (`o2_logs/sgug_compare/doom/`, r5k3–r5k5).
+  - A profile (`o2_logs/profiling_r5k/`) puts 1589 of a slow build's 1779
+    extra ms in `R_DrawColumn`, whose code is the same in both builds. Its
+    loads and stores wait longer.
+  - The gap stays about 10 % over 26 runs each, across fresh file copies
+    and with the heap moved by 0–14 KB. So it is a property of each build's
+    layout, which any unrelated change can flip. Which line conflicts is
+    not measurable: the R5000 has no performance counters.
+  - On top of that, single runs of one binary move by up to ±8 %.
+  - So do not attribute a Doom difference of up to about 10 % on the R5000
+    to a flag without many runs and a second layout. That includes the
+    `-fno-schedule-insns` and `-funroll-loops` effects measured on Doom. A
+    stable 7.8 % lua gap (`fk`) also disappeared when the address space
+    changed slightly.
 - **R4000/R4400 hardware** (Indy, Indigo2) has never been measured, and no
   MIPS III tuning (`-mtune=r4400`, `-mtune=r4600`) has been compared. Only an
   emulator instruction count exists for `-mno-branch-likely` (see above).
-- **C++ exceptions:** MIPSpro throws 1.35× faster than GCC at `-O3 -g` on
-  the R5000. The universal set's extra 15 % is explained
-  ([`-mno-shared`](#-mno-shared-direct-calls-in-executables)); the rest of
-  the gap is not. Programs linked with the shared `libstdc++.so` were not
-  timed.

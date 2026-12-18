@@ -410,6 +410,30 @@ for p in eh-noshared.n32 eh-noshared-lto.n32; do
         bash -c "test -n '$a' && ! printf '%s' '$a' | grep -q R"
 done
 
+# --- unwinder columns (patch 31) ---------------------------------------------------
+# libgcc's unwinder walks DWARF_FRAME_REGISTERS + 1 columns for every frame; the
+# MIPS default is 188.  IRIX uses 0-66: GPRs, FPRs, the return column 64 (8
+# bytes, through HI's entry), LO and DWARF_ALT_FRAME_RETURN_COLUMN (66).
+echo "unwinder columns (patch 31):"
+n=$("$CC" -fbuilding-libgcc -dM -E - </dev/null 2>/dev/null |
+    sed -n 's/^#define __LIBGCC_DWARF_FRAME_REGISTERS__ //p')
+expect "__LIBGCC_DWARF_FRAME_REGISTERS__ is 66 (${n:-none})" test "$n" = 66
+printf 'extern unsigned char t[];\nvoid f (void) { __builtin_init_dwarf_reg_size_table (t); }\n' \
+    > "$W/regsz.c"
+"$CC" -O2 -S -o "$W/regsz.s" "$W/regsz.c" 2>/dev/null
+regsz=$(awk '/li\t\$3,/ { v = $2 } /sb\t\$3,/ { split($2, a, ","); sub(/\(.*/, "", a[2]); print a[2] "=" v }' \
+        "$W/regsz.s" | sed 's/\$3,//' | sort -n | tr '\n' ' ')
+expect "register size table: column 64 has 8 bytes" bash -c "printf '%s' '$regsz' | grep -qw '64=8'"
+expect "register size table ends at column 66 ($(printf '%s' "$regsz" | awk '{print $NF}'))" \
+    bash -c "printf '%s' '$regsz' | awk '{ for (i = 1; i <= NF; i++) { split(\$i, a, \"=\"); if (a[1] > m) m = a[1] } } END { exit m != 66 }'"
+# main keeps values in every callee-saved GPR and FPR across a throw through a
+# frame that uses them too; the handler must see main's values.
+build eh-regs.n32 "$CXX" -O2 "$CT/eh_regs.cpp"
+build eh-regs-static.n32 "$CXX" -O2 -mno-shared -static-libstdc++ -static-libgcc "$CT/eh_regs.cpp"
+n=$("$CXX" -O2 -S -o - "$CT/eh_regs.cpp" 2>/dev/null |
+    awk '/^_ZL6middleld:/ { f = 1 } /^main:/ { f = 0 } f && /sdc1\t\$f(20|22|24|26|28|30),|\tsd\t\$(1[6-9]|2[0-3]|fp),/' | wc -l)
+expect "eh_regs.cpp: middle() saves all 15 callee-saved registers ($n)" test "$n" = 15
+
 # --- guest runner -----------------------------------------------------------------
 # Expected output comes from the same sources built for the host.
 host_c=$(gcc -O2 "$TESTS/hello.c" -lm -o "$W/host-c" 2>/dev/null && "$W/host-c")
@@ -472,6 +496,8 @@ t vecarg.n32          'vecarg: ok'
 t vecarg-O1.n32       'vecarg: ok'
 t eh-noshared.n32     '$host_cxx'
 t eh-noshared-lto.n32 '$host_cxx'
+t eh-regs.n32         'eh regs: ok'
+t eh-regs-static.n32  'eh regs: ok'
 if [ \$fail = 0 ]; then echo "ALL GUEST TESTS PASSED"; else echo "GUEST TESTS FAILED"; fi
 exit \$fail
 EOF

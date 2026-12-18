@@ -288,6 +288,30 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
     1.011 of `-O3 -g` (0.839 before), universal set 0.979 (0.852); e9 has
     e7's instructions and e10 is e8's file. Logs:
     `o2_logs/gcc16_irix_compat/cfi_p30/`, `o2_logs/cxxbench_r5k/exc4/`.
+* `31-irix-dwarf-frame-registers.diff` — `DWARF_FRAME_REGISTERS` is
+  `DWARF_ALT_FRAME_RETURN_COLUMN` (66) in `iris6.h`. Found by profiling
+  `exc` on o2r5k (2026-12-18, own PC sampler, `o2_logs/profiling_r5k/`).
+  * libgcc's unwinder walks `DWARF_FRAME_REGISTERS + 1` columns for every
+    frame (`uw_update_context_1`, `uw_install_context_1`, the context copy).
+    MIPS leaves it at `FIRST_PSEUDO_REGISTER`, 188; that loop was 36 % of a
+    throw. IRIX code saves only GPRs/FPRs and the return column 64.
+  * Not 64 or 65: HI is DWARF 64 too, and HI's entry gives column 64 its 8
+    bytes in `dwarf_reg_size_table` (n32 saves `$31` with `sd`; Pmode would
+    give 4 and the unwinder would read the upper half). And
+    `__builtin_init_dwarf_reg_size_table` always writes column 66
+    (`DWARF_ALT_FRAME_RETURN_COLUMN`, mips.h); with 65 that overflowed the
+    table by a byte (caught on the PC). Columns > 66 are ignored by
+    `UNWIND_COLUMN_IN_RANGE`.
+  * Only libgcc changes; `uw_update_context_1`'s loop bound is 67.
+  * check.sh: `__LIBGCC_DWARF_FRAME_REGISTERS__` = 66, the size table ends
+    at 66 with 8 bytes at 64, and `tests/compat/eh_regs.cpp` (all 15
+    callee-saved GPRs/FPRs live across a throw through a frame that saves
+    them; dynamic and static `-mno-shared`); the guest runs both. Against
+    the toolchain before the patch 2 checks fail.
+  * On o2r5k: guest tests 30/30; `exc` 1.674–1.681 of before at `-O3 -g`,
+    `-mno-shared` and the universal set, 1.25× faster than MIPSpro (was
+    1.35× slower). Logs: `o2_logs/gcc16_irix_compat/dwarfregs_p31/`,
+    `o2_logs/cxxbench_r5k/exc6/`.
 * `patches/sysroot/` — applied to the staged sysroot by the build script.
   `01` hides `__restrict` macros from GCC; `02` gives GCC builtins for
   `fpclassify`/`isnan`/`isgreater`... (MIPSpro's use `__generic`),

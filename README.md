@@ -32,7 +32,10 @@ here (the sysroot with two header fixes). What this repository adds:
   in `std::terminate` (also with pdaxrom's toolchain)
   (`12-irix-return-column-cfi.diff`). There is also a shared `libgcc_s.so.1`
   again, so an exception thrown inside `libstdc++.so` reaches the program
-  (`13-irix-shared-libgcc.diff`).
+  (`13-irix-shared-libgcc.diff`). Throwing is 1.68× faster than with an
+  unpatched unwinder, which walked all 189 MIPS register columns for every
+  frame; on an R5000 O2 that is 1.25× faster than MIPSpro 7.4
+  (`31-irix-dwarf-frame-registers.diff`).
 * **Relocatable.** The sysroot sits inside the toolchain and the IRIX specs
   find `crt1.o`, `crtn.o` and `/usr/lib32/mips3` through the driver's sysroot
   (`patches/gcc-16.2.0/10-irix-relocatable-sysroot.diff`). Unpack the
@@ -234,7 +237,7 @@ stack-address code that crashed GCC, `-rdynamic` with `dlsym`, `-pthread`
 with a per-thread `errno`, a PGO profile written at exit into directories
 that libgcov creates, code built with and without branch-likely, 4-byte
 vectors passed by value, C++ exceptions in `-mno-shared` programs with and
-without LTO), and compares their output with the same sources built for the
+without LTO, callee-saved registers after a caught exception), and compares their output with the same sources built for the
 host or with a fixed answer.
 
 ## Repository layout
@@ -268,6 +271,7 @@ patches/
                             28  no branch-likely when optimizing for speed
                             29  4-byte vector arguments sign-extended (upstream bug PR 128957)
                             30  -fno-dwarf2-cfi-asm by default (one address encoding in unwind tables)
+                            31  unwinder tracks 67 register columns, not 189 (exceptions 1.68x faster)
   sysroot/                  01-02  IRIX headers for GCC: restrict, C99 macros, fenv/complex, _Exit
   gmp-6.2.1/, isl-0.24/     pdaxrom: build fixes for current host compilers
 scripts/
