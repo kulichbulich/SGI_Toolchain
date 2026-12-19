@@ -72,11 +72,23 @@ speed relative to the baseline on the same machine. Higher is better.
 - **For MIPS III, Chocolate Doom (GCC 16.2) favours**
   `-march=mips3 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops
   -mno-shared -mno-branch-likely -flto`: fps × 1.207 on the R5000 and × 1.152
-  on the R10000, against GCC 9.2 `-O3`. The same with `-O2`, without
-  unrolling and with the first scheduling pass on was level on the R10000
-  but 12.6 % slower on the R5000: the scheduling pass cost 7.9 % and the
-  missing unrolling 6.3 %, while `-O2` by itself cost nothing (details in
-  [benchmark-results.md](benchmark-results.md)).
+  on the R10000, against GCC 9.2 `-O3`. Measured with one LTO partition
+  (next point), so that data placement does not interfere, the R5000 loses
+  6.1 % without `-funroll-loops` and 1.3 % with `-O2` instead of `-O3`; the
+  first scheduling pass gains 1 % there. An earlier split that charged the
+  scheduling pass with 7.9 % had measured where two global variables
+  landed (details in [benchmark-results.md](benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
+- **Link with `-flto-partition=one`** (GCC 16.2, measured on the R5000 and
+  as an R4400 instruction count; the R10000 is not measured yet). GCC's
+  default partitioning splits an LTO link into several partitions and turns
+  every variable used from two of them into a global symbol. GCC then
+  assumes that a store through any pointer may change it, and loops reload
+  such variables after every store. With one partition they stay in
+  registers. Chocolate Doom needs 6–7 % less CPU on the R5000 and executes
+  8.5 % fewer instructions on the R4400; sqlite gains 3.1 % and the Lua
+  string test 3.7 %; the other SGUG packages stay within ±1 %. The cost is
+  at link time: one serial job, 4–8× longer than `-flto=8` (11–27 s for
+  Doom, zstd and sqlite) with 2–3.4× the memory (up to 410 MB).
 
 The universal tuning is settled: in round 2 on the R5000 (2026-12-18),
 `-mtune=r5000 -fno-schedule-insns` scored 1.158 and its rival
@@ -535,6 +547,19 @@ MIPSpro 55.9 s. Both were 14–15 % faster than the suite builds.
 - **Wall time varies by up to 5 % between runs; CPU time stays within 0.7 %.**
   Compare user CPU time (`timex`), and treat wall-time differences below 5 %
   as noise.
+- **Do not log in while a timing runs.** On the R5000 an ssh login takes
+  1.3–1.5 s of wall time from the running program; its user time does not
+  change. Status checks every 5 minutes slowed exactly the Doom runs they
+  overlapped, by 3–8 %. A check every 93 s, half the length of a round,
+  hit the same two variants in all four rounds and made their medians
+  6–9 % slower. Start the run in the background and look once at the end.
+- **The R5000's data micro-TLB.** A loop that touches up to four 4 KB pages
+  per iteration pays nothing; from the fifth page on, every load costs about
+  a cycle more (`o2_logs/profiling_r5k/utlb/`). Two global variables that
+  land on one page or on two can therefore move a pixel loop by 10 %, and
+  any unrelated change to the program can move them. When two builds differ
+  by up to 10 % on the R5000, check which pages their hot loops touch
+  before blaming a flag.
 - **Code layout alone can cost a lot.** The suite's GCC 15 `-O3 -march=mips4`
   whetstone ran at 220 MWIPS. An LTO build with the same instructions for the
   hot functions, at different addresses, ran at 280. The cause inside the
@@ -549,26 +574,24 @@ MIPSpro 55.9 s. Both were 14–15 % faster than the suite builds.
 
 ## Open questions
 
-- **Code placement on the R5000.** In Doom, `-O2 -funroll-loops` was 11 %
-  slower than `-O3 -funroll-loops` on the R5000. Six of nine single `-O3`
-  flags, added to `-O2`, each recovered all of it, and so did unrelated
-  changes. Three flags and `-falign-functions=64` left it as slow. The drawing
-  code is identical in all of these builds, so the difference is where code
-  and data land, probably in the caches (2-way L1, direct-mapped 1 MB L2),
-  and not missing passes (`o2_logs/sgug_compare/doom/`, r5k3–r5k5).
-  - A profile (`o2_logs/profiling_r5k/`) puts 1589 of a slow build's 1779
-    extra ms in `R_DrawColumn`, whose code is the same in both builds. Its
-    loads and stores wait longer.
-  - The gap stays about 10 % over 26 runs each, across fresh file copies
-    and with the heap moved by 0–14 KB. So it is a property of each build's
-    layout, which any unrelated change can flip. Which line conflicts is
-    not measurable: the R5000 has no performance counters.
-  - On top of that, single runs of one binary move by up to ±8 %.
-  - So do not attribute a Doom difference of up to about 10 % on the R5000
-    to a flag without many runs and a second layout. That includes the
-    `-fno-schedule-insns` and `-funroll-loops` effects measured on Doom. A
-    stable 7.8 % lua gap (`fk`) also disappeared when the address space
-    changed slightly.
+- **The balanced LTO partitioning without its cost.** Doom's placement
+  puzzle on the R5000 (builds with identical drawing code 10 % apart) is
+  solved: the R5000's 4-entry data micro-TLB, and two global pointers that
+  the balanced partitioning makes the column loop reload
+  ([benchmark-results.md](benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
+  `-flto-partition=one` avoids it at the price of a serial link. A GCC
+  prototype that marks never-address-taken scalars as non-aliased at WPA
+  gives the same speed with the parallel `-flto=8` link
+  (`o2_logs/sgug_compare/doom/`, na1); it is not an SGI_Toolchain patch
+  and has not been through GCC's testsuite. The R10000 has not been
+  measured with either.
+- **Run-to-run variation of ±2 % on the R5000.** IRIX colours physical
+  pages for the L1 only, so each process gets different conflicts in the
+  direct-mapped 1 MB L2 (`o2_logs/profiling_r5k/physp/`). Not explained:
+  a 7.8 % lua gap (`fk`) that was stable over three rounds and disappeared
+  when the address space changed slightly; it was not re-examined.
 - **R4000/R4400 hardware** (Indy, Indigo2) has never been measured, and no
-  MIPS III tuning (`-mtune=r4400`, `-mtune=r4600`) has been compared. Only an
-  emulator instruction count exists for `-mno-branch-likely` (see above).
+  MIPS III tuning (`-mtune=r4400`, `-mtune=r4600`) has been compared. Only
+  emulator instruction counts exist: for `-mno-branch-likely` (see above),
+  one LTO partition (Doom 8.5 % fewer instructions) and patch 32 (zstd
+  15–20 % fewer).

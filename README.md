@@ -196,6 +196,16 @@ SGUG-RSE packages ran 1–3 % faster on the R10000 and the same on the R5000.
 allows. The R4000/R4400 has not been timed; in an emulator count, the code
 without them executes 0.5–0.8 % more instructions.
 
+For programs with hot loops over global data, link with
+`-flto-partition=one`. GCC's default LTO partitioning makes variables
+shared between partitions global, assumes that any store may change them,
+and reloads them in loops. On the R5000 that cost Chocolate Doom 6–7 % of
+its CPU time, and up to 20 % when the reloads touched a fifth page of the
+R5000's 4-entry data micro-TLB. sqlite gained 3 %, the other SGUG
+packages stayed within 1 %. The link then runs as one job (4–8× longer
+than `-flto=8`) and needs 2–3.4× the memory. Not yet measured on the
+R10000 ([doc/benchmark-results.md](doc/benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
+
 ## Compatibility with IRIX and MIPSpro
 
 GCC code calls IRIX's libraries and links with code from MIPSpro 7.4, the

@@ -12,6 +12,10 @@ files. The universal `-mtune` choice is settled: the R5000 round 2 of
 `flag_tuning_universal` ran on 2026-12-18, and both docs name u.t5ns
 (`-mtune=r5000 -fno-schedule-insns`). The GCC 16.2 runs on real programs
 (`o2_logs/sgug_compare/`, R10000 and R5000) add `-mno-branch-likely`.
+`-flto-partition=one` is recommended from the R5000 runs of 2026-12-19
+(R10000 not measured yet). `tmp/nonalias/` holds a GCC prototype that
+gets the same code with the parallel link (`DECL_NONALIASED` at WPA); it
+is not a patch, and making it one needs the user's go-ahead.
 
 ## Commands
 

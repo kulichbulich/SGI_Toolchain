@@ -23,6 +23,7 @@ unless a row says GCC 9.2 or clang.
 - [GCC 9.2 against GCC 15.2 (2026-12-14)](#gcc-92-against-gcc-152-2026-12-14)
 - [GCC 15.2, 15.3 and 16.2 (2026-12-16)](#gcc-152-153-and-162-2026-12-16)
 - [GCC 16.2 on real programs: SGUG-RSE packages, Chocolate Doom and C++ (2026-12-17/18)](#gcc-162-on-real-programs-sgug-rse-packages-chocolate-doom-and-c-2026-121718)
+- [LTO partitions and the R5000's micro-TLB (2026-12-18/19)](#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)
 - [R5000 against R10000, same binaries](#r5000-against-r10000-same-binaries)
 - [Why MIPSpro's matmul is 2× faster](#why-mipspros-matmul-is-2-faster)
 - [Sources](#sources)
@@ -552,20 +553,23 @@ the demos, relative to E on the same machine):
 - **On the R10000, U4, U8 and U11 are level; on the R5000, U8 loses 5.9 %
   and U11 12.6 % against U4.** For a MIPS III binary for both CPUs, U4 is the
   best measured ("both" 1.179, U3 1.165, U8 1.144, U11 1.104).
-- **What the 12.6 % of U11 is made of** (r5k2, R5000 only, geomean of the
-  per-demo fps ratios): the first scheduling pass costs 7.9 % (U11/U12
-  0.921), taking out `-funroll-loops` at `-O3` 6.3 % (U13/U4 0.937), and
-  `-O2` instead of `-O3` without unrolling nothing (U12/U13 1.013). Unrolling
-  pays only at `-O3`: at `-O2` it costs 5.0 % (U10/U12 0.950). The best `-O2`
-  variant, U12, is 5.1 % behind U4. On the R10000 the scheduling pass costs
-  1.4 % (U2/U3 0.986 in mips3a).
-- **Caution: on the R5000, Doom is sensitive to code placement.** The 11 %
+- **What the 12.6 % of U11 is made of** (R5000). r5k2 put 7.9 % on the
+  first scheduling pass and 6.3 % on the missing unrolling. Most of that
+  was data placement: U11 and U10 have two hot global variables on two
+  pages, U12 on one ([below](#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
+  Rebuilt with one LTO partition (r5k7), the scheduling pass gains 1.0 %
+  (U11o/U12o), missing unrolling costs 6.1 % (U13o/U4o 0.939), and `-O2`
+  instead of `-O3` 1.3 % (U10o/U4o 0.987). On the R10000 the scheduling
+  pass costs 1.4 % (U2/U3 0.986 in mips3a).
+- **Caution: on the R5000, Doom is sensitive to data placement.** The 11 %
   between U10 and U4 is not `-O3`'s passes (r5k3–r5k5). Each of six single
-  `-O3` flags added to U10 recovered all of it. Three others, and
+  `-O3` flags added to U10 recovered all of it; three others, and
   `-falign-functions=64`, left it as slow, although the drawing code is the
-  same in all of these builds. Differences of about 10 % between two R5000
-  Doom builds, like the ones above, can therefore be placement. The R10000
-  did not show this.
+  same in all of these builds. The cause is the R5000's 4-entry data
+  micro-TLB and two global pointers that the balanced LTO partitioning
+  makes the column loop reload
+  ([below](#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)). The
+  R10000 did not show this.
 - MIPS IV gives Doom nothing: with the same other flags, U3/C is 1.012 on the
   R5000 and 0.987 on the R10000.
 - PGO (C + PGO against C) gives 4.9 % on the R5000 and 2.5 % on the R10000,
@@ -616,6 +620,90 @@ correct:
 - With the shared `libstdc++.so` (`exc5/`), `-mno-shared` costs nothing
   (1.002 against `-O3 -g`, also before patch 30), and the static library
   is 3.3 % faster.
+
+## LTO partitions and the R5000's micro-TLB (2026-12-18/19)
+
+Why Doom builds with the same drawing code differed by 10 % on the R5000,
+and what `-flto-partition=one` does. All on o2r5k (R5000) unless stated;
+SGI_Toolchain 16.2.0 + patches 23–32.
+
+**The mechanism.**
+
+- The R5000 translates data addresses through a 4-entry micro-TLB. Up to
+  four 4 KB pages per loop iteration are free; from the fifth on, every
+  access costs about a cycle more (12.7 → 17.3 ns per load, 8.9 → 13.2 ns
+  per store). A store takes an entry of its own even on a page the loop
+  also reads. Instruction fetch holds two pages.
+- GCC's default LTO partitioning (balanced; Doom gets 9 partitions) makes
+  each variable used from two partitions a hidden global symbol. GCC then
+  assumes that any pointer store can change it, and Doom's `R_DrawColumn`
+  reloads `dc_source` and `dc_colormap` after each frame buffer store.
+- Texture, colormap and frame buffer are 3 pages. With the two globals on
+  one page the loop uses 4 pages, on two pages 5. Which one a build gets
+  depends on where the linker puts them, so unrelated flags flip it.
+- With `-flto-partition=one` the variables stay local and the loop keeps
+  them in registers.
+
+**Doom, the layout moved on purpose** (lay1: the universal set relinked
+with a data pad in front; demo3, 4 rounds, median user seconds):
+
+| | balanced, globals on one page | balanced, on two pages | one partition |
+| --- | ---: | ---: | ---: |
+| user s (3 pads each) | 14.57–14.92 | 16.18–16.32 | 13.48–13.65 |
+| CPU against one partition | 1.072 | 1.198 | 1 |
+
+**Doom, the flags without the placement** (r5k7: MIPS III builds linked
+with one partition; geomean of demo1–3, against U4o =
+`-march=mips3 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops
+-mno-shared -mno-branch-likely -flto -flto-partition=one`):
+
+| change | fps | CPU |
+| --- | ---: | ---: |
+| balanced partitions (U4) | 0.945 | 1.060 |
+| `-O2` instead of `-O3` (U10o) | 0.987 | 1.007 |
+| no `-funroll-loops` (U13o) | 0.939 | 1.070 |
+| `-O2`, no unrolling (U12o) | 0.936 | 1.073 |
+| `-O2`, no unrolling, first scheduling pass on (U11o) | 0.945 | 1.061 |
+
+The first scheduling pass gains 1 % (U11o/U12o); r5k2's −7.9 % for it
+was U11's two pages. F3, F4, F6 and F9, picked because their globals sit
+on two pages, ran 9 % behind F12 (r5k6), as predicted; their code is
+nearly U10's, so this mainly confirms the page check.
+
+**SGUG packages** (one1r: universal set + patch 32, user time balanced /
+one partition, > 1 = one partition faster, 3 rounds): sqlite 1.031, Lua `string`
+1.037, zstd -3 0.998, zstd -d 1.010, the other Lua scripts and libjpeg
+0.995–1.007.
+
+**R4400** (emulator instruction count, `emu_r4400/ucount2*`): U4o executes
+8.5 % fewer user-mode instructions than U4. With patch 32, zstd -3
+executes 15 % and zstd -d 20 % fewer instructions (MIPS III, `-O3 -g`).
+
+**Cost at link time** (build host, universal set, median of 3):
+
+| program | `-flto=8` | `-flto` (serial) | one partition |
+| --- | ---: | ---: | ---: |
+| sqlite | 3.4 s, 136 MB | 23.1 s, 136 MB | 26.8 s, 398 MB |
+| zstd | 3.9 s, 191 MB | 15.1 s, 191 MB | 13.1 s, 409 MB |
+| Doom | 2.1 s, 138 MB | 11.0 s, 140 MB | 11.0 s, 352 MB |
+| tjbench | 1.4 s, 96 MB | 6.5 s, 97 MB | 6.3 s, 324 MB |
+| lua | 1.6 s, 90 MB | 5.4 s, 90 MB | 6.5 s, 188 MB |
+
+**A GCC prototype keeps the parallel link** (na1, not a patch yet): with
+`DECL_NONALIASED` set at WPA on scalar variables whose address the
+program never takes, the balanced `-flto=8` build loads no global in the
+drawing loops either. Doom: fps 1.010, CPU 0.987 against one partition
+(the stock balanced link: 0.945 and 1.061).
+
+**Run-to-run differences.** An ssh login takes 1.3–1.5 s of wall time
+from a benchmark on the R5000; status checks during the runs above made
+single runs 3–21 % slower in fps but not in user time. Without them, one
+Doom binary varies by ±2 % in user time (quiet1, 8 runs). That rest is
+the L2: IRIX colours physical pages for the virtually indexed L1 only, so
+every process gets different conflicts in the 1 MB direct-mapped L2; a
+512 KB buffer read in a loop took 172–221 ns per line in 30 processes,
+correlated 0.999 with its number of conflicting pages
+(`profiling_r5k/physp/`).
 
 ## R5000 against R10000, same binaries
 
@@ -712,6 +800,11 @@ are relative to each project.
   that works with GNU ld output: SpeedShop's `ssrun` crashes on it).
 - `o2_logs/gcc16_irix_compat/bswap_p32/`, `o2_logs/sgug_compare/bswap1/`:
   patch 32 (inline byte swaps), its tests and the zstd timing.
+- `o2_logs/sgug_compare/doom/` lay1, r5k6, r5k7, quiet1, na1 (README
+  "The cause: the R5000's data micro-TLB and LTO partitions"),
+  `emu_r4400/ucount2*`; `o2_logs/sgug_compare/one1r/` and `ltocost/`
+  (README sections at the end); `o2_logs/profiling_r5k/utlb/`, `utlb2/`,
+  `physp/`: the micro-TLB, one LTO partition and the L2 placement.
 - `o2_logs/sgi_benchmark/pr78176_r10k/`, `pr78176_r5k/`: the cost of
   `-mno-lxc1-sxc1` (GCC 15.2 on the R10000, GCC 16.2 on the R5000).
 
