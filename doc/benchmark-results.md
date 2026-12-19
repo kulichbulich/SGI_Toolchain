@@ -698,6 +698,32 @@ program never takes, the balanced `-flto=8` build loads no global in the
 drawing loops either. Doom: fps 1.010, CPU 0.987 against one partition
 (the stock balanced link: 0.945 and 1.061).
 
+**R10000** (o2r10k, 2026-12-19, the toolchain with patch 33; write-up
+in `o2_logs/gcc16_irix_compat/ltopart_p33/README.md`):
+
+| | against | result |
+| --- | --- | ---: |
+| Doom, balanced → one partition, MIPS III (U4 → U4o) | GCC 9.2 fps | 1.179 → 1.255 |
+| Doom, balanced → one partition, universal set (Nb → No) | GCC 9.2 fps | 1.193 → 1.282 |
+| Doom, the patch-33 default link (L; No's `.text`) | GCC 9.2 fps | 1.264 |
+| SGUG, patches 23–31 / 23–32 / + one partition (P31, P32, O32) | GCC 9.2 | 1.094 / 1.118 / 1.125 |
+| synthetic suite, g16L.u (patches 23–33) | MIPSpro `-r5000` | 1.086 |
+| synthetic suite, MIPSpro `-r10000` | MIPSpro `-r5000` | 1.073 |
+| synthetic suite, g162c.u (patches 01–22) | MIPSpro `-r5000` | 1.061 |
+| synthetic suite, GCC 9.2 `-mno-lxc1-sxc1` | MIPSpro `-r5000` | 1.008 |
+
+L and No run identical code, so their difference (1.264 against 1.282)
+is the noise of that run. A repeat the same afternoon with the same
+binaries gave L 1.239 and No 1.209, U4 → U4o 1.159 → 1.233, SGUG 1.092 /
+1.120 / 1.125 and the synthetic order g16L.u 1.072, MIPSpro `-r10000`
+1.058, g162c.u 1.045, GCC 9.2 0.990: Doom on the R10000 varies by about
+±3 % between runs of one binary, SGUG by a few tenths of a percent. The one loss of g16L.u against g162c.u is the
+kernels' `switch` loop (1.390 against 1.280 s): its 37 branch-likely
+instructions are gone (patch 28). Soft ECC errors (DIMM slot 8, data bit
+56) slowed two sqlite runs 2× during the SGUG part of the first run; the
+medians use the clean rounds. After the DIMMs of slots 7 and 8 were
+swapped, the repeat and a 15-minute memory test logged none.
+
 **Run-to-run differences.** An ssh login takes 1.3–1.5 s of wall time
 from a benchmark on the R5000; status checks during the runs above made
 single runs 3–21 % slower in fps but not in user time. Without them, one

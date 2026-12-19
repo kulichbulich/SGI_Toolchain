@@ -13,7 +13,10 @@ files. The universal `-mtune` choice is settled: the R5000 round 2 of
 (`-mtune=r5000 -fno-schedule-insns`). The GCC 16.2 runs on real programs
 (`o2_logs/sgug_compare/`, R10000 and R5000) add `-mno-branch-likely`.
 `-flto-partition=one` is the IRIX default since patch 33, from the R5000
-runs of 2026-12-19 (R10000 not measured yet). `tmp/nonalias/` holds a GCC
+runs of 2026-12-19, confirmed on the R10000 the same day. 16.2.0-2
+(patches 23–33) is the closed configuration: `doc/compiler-tuning.md`
+"The final configuration" has its measurement against GCC 9.2 and MIPSpro
+(`o2_logs/gcc16_irix_compat/final_cmp/`). `tmp/nonalias/` holds a GCC
 prototype that gets the same code with the parallel link
 (`DECL_NONALIASED` at WPA); the user chose patch 33 instead (2026-12-19),
 so it stays a prototype.
@@ -372,8 +375,10 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
     measured LTO objects) has the `.text`/`.data`/`.rodata` of the patch-32
     toolchain with `-flto-partition=one`, so one1r's O32 and Doom's U4o/No
     numbers apply unchanged.
-  * On IRIX: iris emulator (R4400), guest tests 34/34 (2026-12-19).
-    o2r10k pending. Logs: `o2_logs/gcc16_irix_compat/ltopart_p33/`.
+  * On IRIX: iris emulator (R4400) and o2r10k (R10000), guest tests 34/34
+    (2026-12-19). o2r10k comparison: Doom one partition 1.255 vs 1.179
+    (MIPS III) and 1.282 vs 1.193 (universal) against GCC 9.2; SGUG
+    O32/D 1.125. Logs: `o2_logs/gcc16_irix_compat/ltopart_p33/`.
 * `patches/sysroot/` — applied to the staged sysroot by the build script.
   `01` hides `__restrict` macros from GCC; `02` gives GCC builtins for
   `fpclassify`/`isnan`/`isgreater`... (MIPSpro's use `__generic`),

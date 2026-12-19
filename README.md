@@ -180,8 +180,13 @@ mix in another GCC's `libgcc_s.so.1` (SGUG ships GCC 9's in
 real R5000 and R10000 O2s. The short version, for a binary that runs on both:
 `-march=mips4 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops
 -mno-shared -flto -ffp-contract=off`, which is 13-17 % faster than
-`-O3 -flto` (measured with GCC 15.2). With GCC 16.2 this set is 5.7 % faster
-than MIPSpro `-O3 -IPA` on the R10000 (geomean of six programs). It
+`-O3 -flto` (measured with GCC 15.2). With this release and that set, the
+SGUG-RSE packages (zstd, sqlite, Lua, libjpeg-turbo) take about 11 % less
+CPU time than SGUG's GCC 9.2 builds on both O2s, Chocolate Doom 21–23 %
+less, and the six-program suite on the R10000 7.4 % less. On that suite
+it is slightly ahead of MIPSpro 7.4.4m `-O3 -IPA -r10000` (geomean speed
+1.086 against 1.073, and 1.072 against 1.058 in a second run)
+([doc/compiler-tuning.md](doc/compiler-tuning.md#the-final-configuration-1620-2-against-gcc-92-and-mipspro)). It
 also covers what not to use, and a latent GCC defect with indexed FP loads on
 MIPS IV (`-mno-lxc1-sxc1`, now the default for n32 and o32). In C++,
 `-mno-shared` used to make exceptions 15 % slower, because the unwind tables
@@ -204,8 +209,10 @@ CPU time, and up to 20 % when the reloads touched a fifth page of the
 R5000's 4-entry data micro-TLB. sqlite gained 3 %, the other SGUG packages
 stayed within 1 %. The price is at link time: one ltrans job (4–8× longer
 than a balanced `-flto=8`) with 2–3.4× the memory. `-flto-partition=balanced`
-on the link line brings the parallel link back. Not yet measured on the
-R10000 ([doc/benchmark-results.md](doc/benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
+on the link line brings the parallel link back. On the R10000, Doom's
+MIPS III build needs 21.0 % less CPU time than GCC 9.2 with one partition
+and 15.4 % less with the balanced one
+([doc/benchmark-results.md](doc/benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
 
 ## Compatibility with IRIX and MIPSpro
 

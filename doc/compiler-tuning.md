@@ -9,6 +9,7 @@ the full tables, the method and the sources.
 ## Contents
 
 - [Recommended flags](#recommended-flags)
+- [The final configuration: 16.2.0-2 against GCC 9.2 and MIPSpro](#the-final-configuration-1620-2-against-gcc-92-and-mipspro)
 - [Does this apply to SGI_Toolchain?](#does-this-apply-to-sgi_toolchain)
 - [The flags one by one](#the-flags-one-by-one)
 - [Flags that did not help](#flags-that-did-not-help)
@@ -79,15 +80,19 @@ speed relative to the baseline on the same machine. Higher is better.
   scheduling pass with 7.9 % had measured where two global variables
   landed (details in [benchmark-results.md](benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
 - **One LTO partition** (`-flto-partition=one`, the default of this
-  toolchain since patch 33; GCC 16.2, measured on the R5000 and as an R4400
-  instruction count; the R10000 is not measured yet). GCC's usual
+  toolchain since patch 33; GCC 16.2, measured on both O2s and as an R4400
+  instruction count). GCC's usual
   partitioning splits an LTO link into several partitions and turns every
   variable used from two of them into a global symbol. GCC then assumes
   that a store through any pointer may change it, and loops reload such
   variables after every store. With one partition they stay in registers.
   Chocolate Doom needs 6–7 % less CPU on the R5000 and executes 8.5 %
   fewer instructions on the R4400; sqlite gains 3.1 % and the Lua string
-  test 3.7 %; the other SGUG packages stay within ±1 %. The cost is at link
+  test 3.7 %; the other SGUG packages stay within ±1 %. On the R10000
+  Doom's MIPS III build needs 21.0 % less CPU than GCC 9.2 with one
+  partition and 15.4 % less with the balanced one; sqlite (40.96 → 39.30 s)
+  and Lua strings (32.62 → 31.11 s) gain, Lua fannkuch loses (10.46 →
+  10.93 s). The cost is at link
   time: one serial job, 4–8× longer than `-flto=8` (11–27 s for Doom, zstd
   and sqlite) with 2–3.4× the memory (up to 410 MB). With another GCC, pass
   `-flto-partition=one` yourself; with this one, `-flto-partition=balanced`
@@ -110,6 +115,111 @@ OPT     = -march=mips4 -mtune=r5000 -fno-schedule-insns \
 CFLAGS  = -std=gnu17 $(OPT)
 LDFLAGS = $(OPT)
 ```
+
+## The final configuration: 16.2.0-2 against GCC 9.2 and MIPSpro
+
+SGI_Toolchain 16.2.0-2 is 16.2.0-1 plus patches 23–33. This section is its
+closing measurement (o2r10k and o2r5k, 2026-12-18/19). Besides the fixes,
+four patches change the code that the recommended flags produce:
+
+- no branch-likely instructions when optimising for speed (patch 28);
+- byte swaps expanded inline instead of libgcc calls (patch 32);
+- one LTO partition (patch 33);
+- libgcc's `__clzdi2`/`__ctzdi2` without a loop (patch 24).
+
+For C++, patch 30 removes the 15 % that `-mno-shared` cost exceptions,
+and patch 31 makes a throw 1.674–1.681× faster. The flags to use are the universal set of
+[Recommended flags](#recommended-flags):
+`-march=mips4 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops
+-mno-shared -flto -ffp-contract=off`.
+
+All numbers below are the change in time against GCC 9.2, SGUG-RSE's cross
+compiler (negative = faster). SGUG packages and Doom use median user CPU
+time; libjpeg uses its Mpix/s; the synthetic suite uses the medians of its
+runs. The R10000 values combine two runs of the same binaries on the same
+day. On the R5000, the final build never ran in the same session as GCC
+9.2; values marked * are chained through a binary with the same code. The
+table and its method are in
+`o2_logs/gcc16_irix_compat/final_cmp/` (`cmp-output.txt`).
+
+**SGUG-RSE packages** (the universal set; "before" = patches 23–31, before
+patches 32 and 33):
+
+| test | R10000 before | R10000 **16.2.0-2** | R5000 before | R5000 **16.2.0-2*** |
+| --- | ---: | ---: | ---: | ---: |
+| zstd -3 | −1.1 % | **−6.7 %** | −1.7 % | **−11.3 %** |
+| zstd -19 | −25.6 % | **−25.5 %** | −8.8 % | not run |
+| zstd -d | +4.6 % | **−11.9 %** | +6.0 % | **−15.2 %** |
+| sqlite speedtest1 | −14.7 % | **−18.1 %** | −14.2 % | **−18.8 %** |
+| Lua fib | −12.4 % | **−14.1 %** | −10.2 % | **−10.5 %** |
+| Lua binarytrees | −6.6 % | **−8.0 %** | −11.0 % | **−10.6 %** |
+| Lua fannkuch | −13.6 % | **−9.7 %** | −12.0 % | **−11.7 %** |
+| Lua spectralnorm | −4.3 % | **−6.7 %** | −3.7 % | **−4.3 %** |
+| Lua strings | −20.3 % | **−23.8 %** | −17.4 % | **−20.6 %** |
+| libjpeg-turbo compress | +0.2 % | **+1.0 %** | −3.2 % | **−4.4 %** |
+| libjpeg-turbo decompress | +2.8 % | **+2.8 %** | −5.6 % | **−4.9 %** |
+| geomean | −8.8 % | **−11.4 %** | −7.5 % | **−11.4 %** |
+
+The R5000 geomeans leave out zstd -19. With `-O3 -g` and no tuning flags,
+GCC 16.2 (patches 23–32) takes 7.9 % less CPU time than GCC 9.2 on the
+R10000.
+
+**Chocolate Doom** (CPU time, geomean of three demos):
+
+| build | R10000 | R5000 |
+| --- | ---: | ---: |
+| universal set, balanced partitions, 16.2.0-1 + 23–25 (Cnbl) | −14.8 % | −19.1 % |
+| MIPS III set, balanced (U4) | −15.4 % | −18.1 % |
+| MIPS III set, one partition (U4o) | −21.0 % | −22.7 %* |
+| universal set, **16.2.0-2** (L) | **−21.4 %** | not run |
+
+**Synthetic suite** (R10000 only):
+
+| program | 16.2.0-1 + 01–22 | **16.2.0-2** | MIPSpro `-r5000` | MIPSpro `-r10000` |
+| --- | ---: | ---: | ---: | ---: |
+| lame | −3.8 % | **−11.8 %** | +12.1 % | +0.4 % |
+| kernels | −1.6 % | **+1.3 %** | +5.3 % | −8.9 % |
+| dhrystone | +1.0 % | **−1.9 %** | +5.5 % | −2.5 % |
+| whetstone | −23.7 % | **−23.7 %** | −24.9 % | −24.9 % |
+| linpack | +0.5 % | **−5.2 %** | +1.9 % | +0.5 % |
+| stream | −0.9 % | **−0.9 %** | +4.3 % | +0.9 % |
+| geomean | −5.2 % | **−7.4 %** | −0.1 % | −6.2 % |
+
+MIPSpro is 7.4.4m `-O3 -IPA` with strict IEEE options. Against MIPSpro
+`-r5000`, the geomean speed of 16.2.0-2 was 1.086 and 1.072 in the two runs,
+and that of MIPSpro `-r10000` 1.073 and 1.058
+(`o2_logs/gcc16_irix_compat/speed/res3_r10k.md`, `res4_r10k.md`).
+
+- **Against GCC 9.2:**
+  - The final configuration takes about 11 % less CPU time on the packages
+    on both O2s, and 21–23 % less on Doom. Patches 32 and 33 give 2.6–3.9
+    points of the package figure.
+  - On the synthetic suite on the R10000 it takes 7.4 % less, and in
+    whetstone a quarter less, since GCC 9.2 calls IRIX's slow `cexp` for
+    `sin`/`cos`.
+- **Against MIPSpro tuned for the R10000:**
+  - GCC is ahead overall and in lame (28.28–28.42 s against 32.18–32.34 s).
+  - MIPSpro is about 10 % ahead in the kernels (3.18–3.19 s against
+    3.54 s). Its loop-nest optimiser wins `matmul` (0.16 against 0.27 s)
+    and `branchy` (0.25 against 0.41 s); see
+    [Where GCC still loses to MIPSpro](#where-gcc-still-loses-to-mipspro).
+- **Where 16.2.0-2 is slower:**
+  - libjpeg-turbo on the R10000, by 1–3 % against GCC 9.2.
+  - The kernels' `switch` loop, against 16.2.0-1: 1.39 against 1.28 s. It
+    loses its 37 branch-likely instructions (patch 28) on a branch that is
+    nearly always taken.
+  - Lua fannkuch, against the balanced partitioning on the R10000: 10.93
+    against 10.46 s in both runs.
+- **Noise:**
+  - Two Doom binaries with identical code ran 1.264 and 1.282 times as
+    fast as GCC 9.2 in one run, and 1.239 and 1.209 in the next. Doom
+    differences below about 3 % on the R10000 mean nothing.
+  - The package geomeans repeated to within 0.2 points (O32 1.125 both
+    times).
+- **Not measured:**
+  - The synthetic suite with GCC 16.2 and MIPSpro on the R5000.
+  - Doom's universal-set build of 16.2.0-2 against GCC 9.2 on the R5000.
+  - Any R4000/R4400 hardware.
 
 ## Does this apply to SGI_Toolchain?
 
@@ -587,7 +697,8 @@ MIPSpro 55.9 s. Both were 14–15 % faster than the suite builds.
   never-address-taken scalars as non-aliased at WPA gives the same speed
   with the parallel `-flto=8` link (`o2_logs/sgug_compare/doom/`, na1); it
   is not an SGI_Toolchain patch and has not been through GCC's testsuite.
-  The R10000 has not been measured with either.
+  On the R10000 (2026-12-19) the prototype and one partition were equal
+  too (Doom fps 1.283 and 1.282 against GCC 9.2).
 - **Run-to-run variation of ±2 % on the R5000.** IRIX colours physical
   pages for the L1 only, so each process gets different conflicts in the
   direct-mapped 1 MB L2 (`o2_logs/profiling_r5k/physp/`). Not explained:
