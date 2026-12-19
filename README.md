@@ -64,7 +64,7 @@ tar xJf irix-gcc-16.2.0-n32-linux-x86_64.tar.xz -C ~/opt
 . ~/opt/irix-gcc-16.2.0-n32/env.sh          # puts bin/ on PATH
 
 # Debian / Ubuntu: installs into /opt/irix-gcc-16.2.0-n32
-sudo apt install ./irix-gcc-n32_16.2.0-1_amd64.deb
+sudo apt install ./irix-gcc-n32_16.2.0-2_amd64.deb
 ```
 
 The `.deb` lists the glibc it needs; it is built on Ubuntu 24.04. For older

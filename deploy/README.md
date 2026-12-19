@@ -6,7 +6,7 @@ the installed toolchain.
 | file | |
 |---|---|
 | `irix-gcc-16.2.0-n32-linux-x86_64.tar.xz` | relocatable tarball, unpack anywhere |
-| `irix-gcc-n32_16.2.0-1_amd64.deb` | Debian/Ubuntu package, installs into `/opt/irix-gcc-16.2.0-n32` |
+| `irix-gcc-n32_16.2.0-2_amd64.deb` | Debian/Ubuntu package, installs into `/opt/irix-gcc-16.2.0-n32` |
 | `SHA256SUMS` | checksums of both |
 
 Contents: GCC 16.2.0 (C, C++, LTO) and binutils 2.23.2 for
@@ -24,7 +24,7 @@ tar xJf irix-gcc-16.2.0-n32-linux-x86_64.tar.xz -C ~/opt
 . ~/opt/irix-gcc-16.2.0-n32/env.sh        # bash/zsh: bin/ on PATH, sets IRIX_SYSROOT
 
 # or the .deb (adds /opt/irix-gcc-16.2.0-n32/bin to PATH via /etc/profile.d)
-sudo apt install ./irix-gcc-n32_16.2.0-1_amd64.deb
+sudo apt install ./irix-gcc-n32_16.2.0-2_amd64.deb
 ```
 
 ## Use

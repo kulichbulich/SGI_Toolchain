@@ -9,7 +9,7 @@ TARGET_TRIPLET=mips-sgi-irix6n32
 # Installed as <prefix>/sysroot, which keeps the toolchain relocatable.
 SYSROOT_FILE=files/irix65-dev.tar.xz
 
-PKG_RELEASE=1
+PKG_RELEASE=2
 PKG_NAME=irix-gcc-16.2.0-n32
 PKGVERSION="SGI_Toolchain 16.2.0-${PKG_RELEASE} LTO"
 
