@@ -196,14 +196,15 @@ SGUG-RSE packages ran 1–3 % faster on the R10000 and the same on the R5000.
 allows. The R4000/R4400 has not been timed; in an emulator count, the code
 without them executes 0.5–0.8 % more instructions.
 
-For programs with hot loops over global data, link with
-`-flto-partition=one`. GCC's default LTO partitioning makes variables
-shared between partitions global, assumes that any store may change them,
-and reloads them in loops. On the R5000 that cost Chocolate Doom 6–7 % of
-its CPU time, and up to 20 % when the reloads touched a fifth page of the
-R5000's 4-entry data micro-TLB. sqlite gained 3 %, the other SGUG
-packages stayed within 1 %. The link then runs as one job (4–8× longer
-than `-flto=8`) and needs 2–3.4× the memory. Not yet measured on the
+LTO links the whole program as one partition: `-flto-partition=one` is the
+default (`33-…`). GCC's usual balanced partitioning makes variables shared
+between partitions global, assumes that any store may change them, and
+reloads them in loops. On the R5000 that cost Chocolate Doom 6–7 % of its
+CPU time, and up to 20 % when the reloads touched a fifth page of the
+R5000's 4-entry data micro-TLB. sqlite gained 3 %, the other SGUG packages
+stayed within 1 %. The price is at link time: one ltrans job (4–8× longer
+than a balanced `-flto=8`) with 2–3.4× the memory. `-flto-partition=balanced`
+on the link line brings the parallel link back. Not yet measured on the
 R10000 ([doc/benchmark-results.md](doc/benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
 
 ## Compatibility with IRIX and MIPSpro
@@ -252,8 +253,9 @@ stack-address code that crashed GCC, `-rdynamic` with `dlsym`, `-pthread`
 with a per-thread `errno`, a PGO profile written at exit into directories
 that libgcov creates, code built with and without branch-likely, 4-byte
 vectors passed by value, C++ exceptions in `-mno-shared` programs with and
-without LTO, callee-saved registers after a caught exception), and compares their output with the same sources built for the
-host or with a fixed answer.
+without LTO, callee-saved registers after a caught exception, byte swaps,
+a program linked as one and as two LTO partitions), and compares their
+output with the same sources built for the host or with a fixed answer.
 
 ## Repository layout
 
@@ -287,7 +289,10 @@ patches/
                             29  4-byte vector arguments sign-extended (upstream bug PR 128957)
                             30  -fno-dwarf2-cfi-asm by default (one address encoding in unwind tables)
                             31  unwinder tracks 67 register columns, not 189 (exceptions 1.68x faster)
+                            32  inline __builtin_bswap32/64 without wsbh (MIPS I-IV)
+                            33  -flto-partition=one by default (no reloads of shared globals in loops)
   sysroot/                  01-02  IRIX headers for GCC: restrict, C99 macros, fenv/complex, _Exit
+                            03  signal handlers under C23
   gmp-6.2.1/, isl-0.24/     pdaxrom: build fixes for current host compilers
 scripts/
   check.sh                  host-side tests + IRIX test runner

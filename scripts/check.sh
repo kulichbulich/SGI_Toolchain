@@ -449,6 +449,49 @@ done
 build bswap.n32 "$CC" -O2 "$CT/bswap.c"
 build bswap.o32 "$CC" -mabi=32 -O2 "$CT/bswap.c"
 
+# --- LTO partitions (patch 33) ------------------------------------------------------
+# One LTO partition is the IRIX default.  With balanced partitions a variable
+# used from two partitions becomes a hidden global, and col_draw's loop reloads
+# col_source and col_map after every byte it stores, as Doom's R_DrawColumn
+# did (7-20 % of Doom's CPU time on an R5000).  The params make a balanced
+# link split this small program in two.
+echo "LTO partitions (patch 33):"
+LP="--param lto-partitions=2 --param lto-min-partition=1"
+(
+    cd "$W" &&
+    "$CC" -O2 -flto -c "$TESTS/lto/col_draw.c" -o col_draw.o &&
+    "$CC" -O2 -flto -c "$TESTS/lto/col_main.c" -o col_main.o
+) >"$W/ltopart-objs.log" 2>&1 || { bad "compile tests/lto/col_*.c"; cat "$W/ltopart-objs.log"; }
+# ltlink <name> <flags...>: LTO link of col_*.o, ltrans temps kept as $W/<name>-*.
+# Inside $W with a plain -o: with -save-temps, lto-wrapper names a file after
+# the whole -o/-dumpdir arguments, and a path with slashes there breaks ld.
+ltlink() {
+    local name=$1; shift
+    if (cd "$W" && "$CC" -O2 -flto=2 $LP "$@" -save-temps -dumpdir "$name-" \
+                         col_main.o col_draw.o -o "$name") >"$W/$name.log" 2>&1 &&
+       cp "$W/$name" "$OUT/$name"; then
+        ok "build $name"
+    else
+        bad "build $name"; sed 's/^/        /' "$W/$name.log" | head -20
+    fi
+}
+nltrans() { grep -c '\.o$' "$W/$1-ltrans.out" 2>/dev/null; }   # ltrans units of a link
+loop_lw() { # loop_lw <name>: loads inside col_draw's loop (after its first label)
+    cat "$W/$1"-ltrans[0-9]*.ltrans.s 2>/dev/null |
+        awk '/^col_draw[.a-z0-9]*:/ { f = 1; l = 0 } f && /^\.L[0-9]+:/ { l = 1 }
+             f && /\.end\tcol_draw/ { f = 0 } f && l && /^\tlw\t/' | wc -l
+}
+ltlink ltopart.n32
+ltlink ltopart-bal.n32 -flto-partition=balanced
+n=$(nltrans ltopart.n32)
+expect "default LTO link: one ltrans unit (${n:-none})" test "${n:-0}" = 1
+n=$(loop_lw ltopart.n32)
+expect "default LTO link: col_draw's loop loads no pointer ($n)" test "$n" = 0
+n=$(nltrans ltopart-bal.n32)
+expect "-flto-partition=balanced on the link line still splits it (${n:-none})" test "${n:-0}" = 2
+n=$(loop_lw ltopart-bal.n32)
+expect "-flto-partition=balanced: the loop reloads col_source and col_map ($n)" test "$n" = 2
+
 # --- guest runner -----------------------------------------------------------------
 # Expected output comes from the same sources built for the host.
 host_c=$(gcc -O2 "$TESTS/hello.c" -lm -o "$W/host-c" 2>/dev/null && "$W/host-c")
@@ -456,6 +499,7 @@ host_cxx=$(g++ -O2 "$TESTS/hello.cpp" -o "$W/host-cxx" 2>/dev/null && "$W/host-c
 host_lto=$(gcc -O2 "$TESTS/lto/main.c" "$TESTS/lto/kern.c" -o "$W/host-lto" 2>/dev/null && "$W/host-lto")
 host_c99=$(gcc -std=c99 -O2 "$CT/c99.c" -lm -o "$W/host-c99" 2>/dev/null && "$W/host-c99")
 host_stream=$(g++ -O2 "$CT/stream.cpp" -o "$W/host-stream" 2>/dev/null && "$W/host-stream")
+host_ltopart=$(gcc -O2 "$TESTS/lto/col_main.c" "$TESTS/lto/col_draw.c" -o "$W/host-ltopart" 2>/dev/null && "$W/host-ltopart")
 
 cat > "$OUT/run-tests.sh" <<EOF
 #!/bin/sh
@@ -515,6 +559,8 @@ t eh-regs.n32         'eh regs: ok'
 t eh-regs-static.n32  'eh regs: ok'
 t bswap.n32           'bswap: ok'
 t bswap.o32           'bswap: ok'
+t ltopart.n32         '$host_ltopart'
+t ltopart-bal.n32     '$host_ltopart'
 if [ \$fail = 0 ]; then echo "ALL GUEST TESTS PASSED"; else echo "GUEST TESTS FAILED"; fi
 exit \$fail
 EOF

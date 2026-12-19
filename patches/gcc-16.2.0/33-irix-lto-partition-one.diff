@@ -1,0 +1,40 @@
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -116,6 +116,28 @@
+    static libstdc++); with -fno-dwarf2-cfi-asm it was as fast as without
+    -mno-shared, with the same code.  An explicit -fdwarf2-cfi-asm still
+    gets the directives where mips.cc allows them.  */
++
++/* LTO: link the whole program as one partition (-flto-partition=one)
++   unless the link line says otherwise.
++
++   The default balanced partitioning splits a program into up to
++   --param lto-partitions parts, so that the ltrans jobs can run in
++   parallel.  A static variable (or a global that LTO localized) used from
++   two partitions is promoted to a hidden global, and alias analysis then
++   assumes that every store through a pointer may change it: Doom's column
++   and span drawers reload their source and colormap pointers after each
++   pixel they write.  The R5000's data micro-TLB holds four pages; when
++   the reloaded variables lie on a page the loop does not otherwise touch,
++   every access of the loop costs a cycle more.  On an R5000 O2 Doom took
++   7-20 % more CPU time with balanced partitions than with one (depending
++   on where the linker put those variables), SQLite's speedtest1 3 % more.
++   One partition keeps such variables local and in registers.  The price
++   is a serial ltrans and 2-3 times the memory of a balanced link.
++
++   This is read only by lto1 at WPA, and lto-wrapper passes it only the
++   link line's -flto-partition, so an explicit -flto-partition=balanced
++   there still gets the parallel link.  -fipa-reorder-for-locality has its
++   own partitioning and is unaffected.  */
+ #undef SUBTARGET_OVERRIDE_OPTIONS
+ #define SUBTARGET_OVERRIDE_OPTIONS					\
+   do									\
+@@ -124,6 +146,8 @@
+ 	mips_lxc1_sxc1 = 0;						\
+       if (!OPTION_SET_P (flag_dwarf2_cfi_asm))				\
+ 	flag_dwarf2_cfi_asm = 0;					\
++      if (!OPTION_SET_P (flag_lto_partition))				\
++	flag_lto_partition = LTO_PARTITION_ONE;				\
+     }									\
+   while (0)
+ 

@@ -625,7 +625,10 @@ correct:
 
 Why Doom builds with the same drawing code differed by 10 % on the R5000,
 and what `-flto-partition=one` does. All on o2r5k (R5000) unless stated;
-SGI_Toolchain 16.2.0 + patches 23–32.
+SGI_Toolchain 16.2.0 + patches 23–32. Patch 33 then made one partition
+the default: its default link of the five programs below has the code of
+the patch-32 toolchain with `-flto-partition=one`, byte for byte
+(`o2_logs/gcc16_irix_compat/ltopart_p33/`).
 
 **The mechanism.**
 

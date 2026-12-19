@@ -78,17 +78,20 @@ speed relative to the baseline on the same machine. Higher is better.
   first scheduling pass gains 1 % there. An earlier split that charged the
   scheduling pass with 7.9 % had measured where two global variables
   landed (details in [benchmark-results.md](benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
-- **Link with `-flto-partition=one`** (GCC 16.2, measured on the R5000 and
-  as an R4400 instruction count; the R10000 is not measured yet). GCC's
-  default partitioning splits an LTO link into several partitions and turns
-  every variable used from two of them into a global symbol. GCC then
-  assumes that a store through any pointer may change it, and loops reload
-  such variables after every store. With one partition they stay in
-  registers. Chocolate Doom needs 6–7 % less CPU on the R5000 and executes
-  8.5 % fewer instructions on the R4400; sqlite gains 3.1 % and the Lua
-  string test 3.7 %; the other SGUG packages stay within ±1 %. The cost is
-  at link time: one serial job, 4–8× longer than `-flto=8` (11–27 s for
-  Doom, zstd and sqlite) with 2–3.4× the memory (up to 410 MB).
+- **One LTO partition** (`-flto-partition=one`, the default of this
+  toolchain since patch 33; GCC 16.2, measured on the R5000 and as an R4400
+  instruction count; the R10000 is not measured yet). GCC's usual
+  partitioning splits an LTO link into several partitions and turns every
+  variable used from two of them into a global symbol. GCC then assumes
+  that a store through any pointer may change it, and loops reload such
+  variables after every store. With one partition they stay in registers.
+  Chocolate Doom needs 6–7 % less CPU on the R5000 and executes 8.5 %
+  fewer instructions on the R4400; sqlite gains 3.1 % and the Lua string
+  test 3.7 %; the other SGUG packages stay within ±1 %. The cost is at link
+  time: one serial job, 4–8× longer than `-flto=8` (11–27 s for Doom, zstd
+  and sqlite) with 2–3.4× the memory (up to 410 MB). With another GCC, pass
+  `-flto-partition=one` yourself; with this one, `-flto-partition=balanced`
+  on the link line gets the parallel link back.
 
 The universal tuning is settled: in round 2 on the R5000 (2026-12-18),
 `-mtune=r5000 -fno-schedule-insns` scored 1.158 and its rival
@@ -579,12 +582,12 @@ MIPSpro 55.9 s. Both were 14–15 % faster than the suite builds.
   solved: the R5000's 4-entry data micro-TLB, and two global pointers that
   the balanced partitioning makes the column loop reload
   ([benchmark-results.md](benchmark-results.md#lto-partitions-and-the-r5000s-micro-tlb-2026-12-1819)).
-  `-flto-partition=one` avoids it at the price of a serial link. A GCC
-  prototype that marks never-address-taken scalars as non-aliased at WPA
-  gives the same speed with the parallel `-flto=8` link
-  (`o2_logs/sgug_compare/doom/`, na1); it is not an SGI_Toolchain patch
-  and has not been through GCC's testsuite. The R10000 has not been
-  measured with either.
+  One partition avoids it at the price of a serial link; SGI_Toolchain
+  makes it the default (patch 33). A GCC prototype that marks
+  never-address-taken scalars as non-aliased at WPA gives the same speed
+  with the parallel `-flto=8` link (`o2_logs/sgug_compare/doom/`, na1); it
+  is not an SGI_Toolchain patch and has not been through GCC's testsuite.
+  The R10000 has not been measured with either.
 - **Run-to-run variation of ±2 % on the R5000.** IRIX colours physical
   pages for the L1 only, so each process gets different conflicts in the
   direct-mapped 1 MB L2 (`o2_logs/profiling_r5k/physp/`). Not explained:

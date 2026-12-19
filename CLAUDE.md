@@ -12,10 +12,11 @@ files. The universal `-mtune` choice is settled: the R5000 round 2 of
 `flag_tuning_universal` ran on 2026-12-18, and both docs name u.t5ns
 (`-mtune=r5000 -fno-schedule-insns`). The GCC 16.2 runs on real programs
 (`o2_logs/sgug_compare/`, R10000 and R5000) add `-mno-branch-likely`.
-`-flto-partition=one` is recommended from the R5000 runs of 2026-12-19
-(R10000 not measured yet). `tmp/nonalias/` holds a GCC prototype that
-gets the same code with the parallel link (`DECL_NONALIASED` at WPA); it
-is not a patch, and making it one needs the user's go-ahead.
+`-flto-partition=one` is the IRIX default since patch 33, from the R5000
+runs of 2026-12-19 (R10000 not measured yet). `tmp/nonalias/` holds a GCC
+prototype that gets the same code with the parallel link
+(`DECL_NONALIASED` at WPA); the user chose patch 33 instead (2026-12-19),
+so it stays a prototype.
 
 ## Commands
 
@@ -341,6 +342,38 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
     SGUG's binary, now 16 % faster), compression 1.10–1.12×; zstd text
     +1.7–2.3 %. Logs: `o2_logs/gcc16_irix_compat/bswap_p32/`,
     `o2_logs/sgug_compare/bswap1/`.
+* `33-irix-lto-partition-one.diff` — `-flto-partition=one` is the IRIX
+  default (`SUBTARGET_OVERRIDE_OPTIONS` in `iris6.h`, after patch 30's
+  line). Asked for by the user after the R5000 runs (2026-12-19), instead
+  of the `DECL_NONALIASED` prototype.
+  * The balanced partitioning promotes a variable used from two partitions
+    to a hidden global; `may_be_aliased` is then true, and loops reload it
+    after every store through a pointer. Doom's column and span drawers
+    reload `dc_source`/`dc_colormap` and `ds_*`. With the R5000's 4-entry
+    data micro-TLB that cost 7–20 % CPU (lay1), sqlite 3 % (one1r).
+  * Only `lto1` reads `flag_lto_partition` (WPA, `lto/lto.cc`).
+    `lto-wrapper` drops the compile-time `-flto-partition` and passes the
+    link line's, so `OPTION_SET_P` sees only an explicit option there:
+    `-flto-partition=balanced` on the link line still gets the parallel
+    link. `-fipa-reorder-for-locality` picks its own map first, and its
+    check for an explicit `-flto-partition` reads `opts_set`, which the
+    patch leaves alone.
+  * Cost: one ltrans job, 2–3.4× the memory of `-flto=8`
+    (`o2_logs/sgug_compare/ltocost/`).
+  * check.sh: `tests/lto/col_draw.c` + `col_main.c` (R_DrawColumn's
+    pattern), linked with `--param lto-partitions=2 --param
+    lto-min-partition=1`. The default gives 1 ltrans unit and no load in
+    the loop; `-flto-partition=balanced` gives 2 units and 2 loads. The
+    guest runs both. Against the toolchain before the patch the 2 default
+    checks fail. The links run inside the work directory: with
+    `-save-temps`, lto-wrapper names a file after the whole `-o`/`-dumpdir`
+    arguments, and slashes there make `ld` fail.
+  * The default link of sqlite, lua, zstd, libjpeg-turbo and Doom (the
+    measured LTO objects) has the `.text`/`.data`/`.rodata` of the patch-32
+    toolchain with `-flto-partition=one`, so one1r's O32 and Doom's U4o/No
+    numbers apply unchanged.
+  * On IRIX: iris emulator (R4400), guest tests 34/34 (2026-12-19).
+    o2r10k pending. Logs: `o2_logs/gcc16_irix_compat/ltopart_p33/`.
 * `patches/sysroot/` — applied to the staged sysroot by the build script.
   `01` hides `__restrict` macros from GCC; `02` gives GCC builtins for
   `fpclassify`/`isnan`/`isgreater`... (MIPSpro's use `__generic`),
