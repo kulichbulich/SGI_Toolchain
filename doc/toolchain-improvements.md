@@ -204,9 +204,10 @@ emulator.
 
 All failures of the released toolchain are in tests that are new.
 
-The 46 tests pass on the O2 and in the emulator. For the released toolchain, the
-full set ran in the emulator; on the O2 we repeated the two failing tests, and
-they fail there too.
+The 46 tests pass on the O2 and in the emulator. On the O2 we also ran nine
+tests that use threads, exceptions or a large GOT 20 times each, without a
+failure. For the released toolchain, the full set ran in the emulator; on the
+O2 we repeated the two failing tests, and they fail there too.
 
 ## What to improve next
 

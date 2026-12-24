@@ -226,7 +226,8 @@ mips-sgi-irix6n32-gdb app \
   program uses too stops there as well: link the program elsewhere, e.g. with
   `-Wl,-Ttext-segment=0x28000000`. It shows no threads.
 * This GDB cannot attach to processes on a real machine: we know of no
-  `gdbserver` for IRIX. Use a GDB that runs there, see below.
+  `gdbserver` for IRIX. Nor does it read IRIX core files. Use a GDB that
+  runs there, see below.
 * Other GDBs: 14.2 printed complete backtraces of our `-O2` code, 15.1 (the
   `gdb-multiarch` of Ubuntu 24.04) stopped halfway, and so does an unpatched
   18.1.
