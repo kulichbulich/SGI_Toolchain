@@ -492,6 +492,67 @@ expect "-flto-partition=balanced on the link line still splits it (${n:-none})" 
 n=$(loop_lw ltopart-bal.n32)
 expect "-flto-partition=balanced: the loop reloads col_source and col_map ($n)" test "$n" = 2
 
+# --- a GOT of more than 64 KB -------------------------------------------------------
+# 24576 variables, in four parts of which no two fit into one GOT (gotpart.c).
+# ld splits the GOT, and IRIX rld has to fill the secondary ones through
+# relocations; the guest runs it as a program and as a shared library with a
+# variable the program preempts. -mxgot keeps one GOT with 32-bit offsets.
+# An LTO link is one input object for ld, whose GOT cannot be split: an
+# ordinary program does not need a large one, because its variables are local
+# to the link, but a library that exports them does (-mxgot, or
+# -flto-partition=balanced, which gives ld several objects).
+echo "GOT > 64 KB:"
+gotp=()
+for p in 0 1 2 3; do
+    "$CC" -O1 -DPART=$p -c "$CT/gotpart.c" -o "$W/got$p.o" 2>"$W/got$p.log" & gotp+=($!)
+    "$CC" -O1 -DPART=$p -mxgot -c "$CT/gotpart.c" -o "$W/gotx$p.o" 2>"$W/gotx$p.log" & gotp+=($!)
+    "$CC" -O1 -DPART=$p -flto -c "$CT/gotpart.c" -o "$W/gotl$p.o" 2>"$W/gotl$p.log" & gotp+=($!)
+done
+wait "${gotp[@]}"
+gotsz() {   # gotsz <file>: size of .got in bytes
+    echo $((16#$("$PREFIX/bin/$T-readelf" -SW "$1" 2>/dev/null |
+                 sed -n 's/^.* \.got  *PROGBITS  *[0-9a-f]* [0-9a-f]* \([0-9a-f]*\) .*/\1/p' | grep . || echo 0)))
+}
+build got.n32 "$CC" -s -O1 "$CT/got.c" "$W"/got[0-3].o
+n=$(gotsz "$OUT/got.n32")
+expect "got.n32 has several GOTs ($n bytes)" test "$n" -gt 196608
+expect "one object that needs 24576 GOT entries (ld -r)" \
+    "$CC" -r -nostdlib "$W"/gotx[0-3].o -o "$W/gotx.o"
+build got-xgot.n32 "$CC" -s -O1 "$CT/got.c" "$W/gotx.o"
+build got-lto.n32 "$CC" -s -O1 -flto "$CT/got.c" "$W"/gotl[0-3].o
+n=$(gotsz "$OUT/got-lto.n32")
+expect "LTO program: the GOT is small ($n bytes)" test "$n" -gt 0 -a "$n" -lt 4096
+gotlib() {  # gotlib <name> <flags and objects...>: lib<name>.so and <name>.n32
+    local name=$1; shift
+    if "$CC" -s -O1 -shared "$@" -o "$OUT/lib32/lib$name.so" >"$W/lib$name.log" 2>&1; then
+        ok "build lib$name.so"
+    else
+        bad "build lib$name.so"; sed 's/^/        /' "$W/lib$name.log" | head -4
+    fi
+    build "$name.n32" "$CC" -s -O1 -DPREEMPT "$CT/got.c" -L"$OUT/lib32" "-l$name"
+}
+gotlib got-so "$W"/got[0-3].o
+gotlib got-so-ltoxgot -flto -mxgot "$W"/gotl[0-3].o
+gotlib got-so-ltobal -flto=4 -flto-partition=balanced "$W"/gotl[0-3].o
+
+# --- thread-local storage (patches 34 and 35) ---------------------------------------
+# IRIX has no TLS for GCC, libgcc emulates it (emutls). Without __cxa_atexit
+# in libc GCC never registered the destructors of namespace-scope thread_local
+# objects (34), and libgcc freed the variables before libstdc++ ran the
+# destructors it did know about (35; only the guest can tell).
+echo "thread-local storage:"
+build tls.n32 "$CC" -O2 -pthread "$CT/tls.c"
+build tls.o32 "$CC" -mabi=32 -O2 -pthread "$CT/tls.c"
+expect "libtls.so, a library with a thread-local variable" \
+    "$CC" -O2 -pthread -shared -DTLS_LIB "$CT/tls.c" -o "$OUT/lib32/libtls.so"
+build tls-lib.n32 "$CC" -O2 -pthread -DTLS_USE_LIB "$CT/tls.c" -L"$OUT/lib32" -ltls
+build tls-cxx.n32 "$CXX" -O2 -pthread "$CT/tls.cpp"
+build tls-cxx-static.n32 "$CXX" -O2 -pthread -mno-shared -static-libstdc++ -static-libgcc "$CT/tls.cpp"
+expect "a namespace-scope thread_local registers its destructor (__cxa_thread_atexit)" \
+    bash -c "printf 'struct T { ~T (); };\\nthread_local T t;\\nT *f () { return &t; }\\n' |
+             '$CXX' -O2 -xc++ -c - -o '$W/tldtor.o' &&
+             '$PREFIX/bin/$T-nm' '$W/tldtor.o' | grep -q ' U __cxa_thread_atexit'"
+
 # --- guest runner -----------------------------------------------------------------
 # Expected output comes from the same sources built for the host.
 host_c=$(gcc -O2 "$TESTS/hello.c" -lm -o "$W/host-c" 2>/dev/null && "$W/host-c")
@@ -561,6 +622,17 @@ t bswap.n32           'bswap: ok'
 t bswap.o32           'bswap: ok'
 t ltopart.n32         '$host_ltopart'
 t ltopart-bal.n32     '$host_ltopart'
+t got.n32             'got: ok'
+t got-xgot.n32        'got: ok'
+t got-lto.n32         'got: ok'
+t got-so.n32          'got: ok'
+t got-so-ltoxgot.n32  'got: ok'
+t got-so-ltobal.n32   'got: ok'
+t tls.n32             'tls: ok'
+t tls.o32             'tls: ok'
+t tls-lib.n32         'tls: ok'
+t tls-cxx.n32         'tls-cxx: ok'
+t tls-cxx-static.n32  'tls-cxx: ok'
 if [ \$fail = 0 ]; then echo "ALL GUEST TESTS PASSED"; else echo "GUEST TESTS FAILED"; fi
 exit \$fail
 EOF

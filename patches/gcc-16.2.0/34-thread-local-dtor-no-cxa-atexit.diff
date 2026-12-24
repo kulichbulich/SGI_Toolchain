@@ -1,0 +1,16 @@
+--- a/gcc/cp/decl2.cc	2026-12-24 19:11:48.713187195 +0100
++++ b/gcc/cp/decl2.cc	2026-12-24 19:11:48.719842940 +0100
+@@ -4834,8 +4834,11 @@ one_static_initialization_or_destruction
+ 	}
+ 
+       /* If we're using __cxa_atexit, register a function that calls the
+-	 destructor for the object.  */
+-      if (flag_use_cxa_atexit)
++	 destructor for the object.  Otherwise a function run from .fini
++	 destroys it, but not if it is thread_local: that has to happen when
++	 the thread exits, and __cxa_thread_atexit comes from libstdc++, not
++	 from libc, so it is there without __cxa_atexit too.  */
++      if (flag_use_cxa_atexit || CP_DECL_THREAD_LOCAL_P (decl))
+ 	finish_expr_stmt (register_dtor_fn (decl, omp_target));
+     }
+   else

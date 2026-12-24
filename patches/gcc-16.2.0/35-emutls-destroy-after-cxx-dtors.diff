@@ -1,0 +1,63 @@
+--- a/libgcc/emutls.c	2026-12-24 19:11:48.713685873 +0100
++++ b/libgcc/emutls.c	2026-12-24 19:11:48.719958247 +0100
+@@ -47,6 +47,7 @@ struct __emutls_object
+ struct __emutls_array
+ {
+   pointer size;
++  pointer skip_destructor_rounds;
+   void **data[];
+ };
+ 
+@@ -70,6 +71,15 @@ void *__emutls_get_address (struct __emu
+ EMUTLS_ATTR
+ void __emutls_register_common (struct __emutls_object *, word, word, void *);
+ 
++/* emutls_destroy leaves the variables alone for this many rounds of key
++   destructors.  libstdc++'s __cxa_thread_atexit runs the destructors of C++
++   thread_local objects from a key of its own, and which key comes first is
++   unspecified; they must not find their objects freed.  POSIX guarantees at
++   least four rounds (_POSIX_THREAD_DESTRUCTOR_ITERATIONS).  */
++#ifndef EMUTLS_SKIP_DESTRUCTOR_ROUNDS
++#  define EMUTLS_SKIP_DESTRUCTOR_ROUNDS 1
++#endif
++
+ #ifdef __GTHREADS
+ #ifdef __GTHREAD_MUTEX_INIT
+ static __gthread_mutex_t emutls_mutex = __GTHREAD_MUTEX_INIT;
+@@ -86,6 +96,14 @@ emutls_destroy (void *ptr)
+   pointer size = arr->size;
+   pointer i;
+ 
++  if (arr->skip_destructor_rounds > 0)
++    {
++      /* A value that is not NULL makes pthreads call us again.  */
++      arr->skip_destructor_rounds--;
++      __gthread_setspecific (emutls_key, ptr);
++      return;
++    }
++
+   for (i = 0; i < size; ++i)
+     {
+       if (arr->data[i])
+@@ -177,10 +195,11 @@ __emutls_get_address (struct __emutls_ob
+   if (__builtin_expect (arr == NULL, 0))
+     {
+       pointer size = offset + 32;
+-      arr = calloc (size + 1, sizeof (void *));
++      arr = calloc (size + 2, sizeof (void *));
+       if (arr == NULL)
+ 	abort ();
+       arr->size = size;
++      arr->skip_destructor_rounds = EMUTLS_SKIP_DESTRUCTOR_ROUNDS;
+       __gthread_setspecific (emutls_key, (void *) arr);
+     }
+   else if (__builtin_expect (offset > arr->size, 0))
+@@ -189,7 +208,7 @@ __emutls_get_address (struct __emutls_ob
+       pointer size = orig_size * 2;
+       if (offset > size)
+ 	size = offset + 32;
+-      arr = realloc (arr, (size + 1) * sizeof (void *));
++      arr = realloc (arr, (size + 2) * sizeof (void *));
+       if (arr == NULL)
+ 	abort ();
+       arr->size = size;
