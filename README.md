@@ -8,6 +8,7 @@ Indigo2, O2, Octane, ...):
 | target | `mips-sgi-irix6n32` — MIPS, big-endian, **N32** ABI by default |
 | compiler | GCC 16.2.0: C, C++ (with libstdc++), **LTO** with the linker plugin |
 | binutils | GNU binutils 2.23.2 (`as`, `ld` with plugin support, `gcc-ar`/`gcc-nm`/`gcc-ranlib`) |
+| debugger | GDB 18.1 for remote targets, such as the GDB stub of the iris emulator |
 | ABIs | n32 (default, `-mips3`), o32 (`-mabi=32`, `-mips2`), n64 (`-mabi=64`, `-mips4`) |
 | sysroot | IRIX 6.5 headers and libraries, shipped inside the toolchain |
 | host | x86_64 Linux (aarch64 builds from source too) |
@@ -41,6 +42,13 @@ here (the sysroot with two header fixes). What this repository adds:
   libgcc. They are now a few shifts and masks
   (`32-mips-open-code-bswap.diff`); zstd decompresses 22–24 % faster on an
   R5000 O2.
+* **`thread_local` works in C++.** IRIX has no TLS that GCC could use, so
+  libgcc emulates it. C was fine; in C++ the destructors of namespace-scope
+  `thread_local` objects never ran, and those of function-scope ones ran on
+  memory that was already freed (`34-…`, `35-…`).
+* **A GDB that prints whole backtraces.** GDB removed the IRIX target
+  in version 7.9 and, since version 15, loses callee-saved registers on MIPS
+  (`patches/gdb-18.1/`). See [Debugging](#debugging).
 * **Relocatable.** The sysroot sits inside the toolchain and the IRIX specs
   find `crt1.o`, `crtn.o` and `/usr/lib32/mips3` through the driver's sysroot
   (`patches/gcc-16.2.0/10-irix-relocatable-sysroot.diff`). Unpack the
@@ -51,12 +59,13 @@ here (the sysroot with two header fixes). What this repository adds:
   input match IRIX. See [Compatibility](#compatibility-with-irix-and-mipspro).
 * **Packages and tests.** `make package` produces a tarball and a `.deb`, and
   `make check` builds test programs for every ABI and a script that runs them
-  on IRIX. All of them pass on IRIX 6.5 (Indy, R4400, in the iris emulator;
-  O2, R10000).
+  on IRIX. All of them pass on IRIX 6.5, on a real O2 (R10000) and in the iris
+  emulator (Indy, R4400).
 
 ## Install a prebuilt package
 
-`deploy/` holds the packages (after `make package`):
+`deploy/` holds the packages (after `make package`). The published 16.2.0-2
+packages do not have GDB 18.1 and the C++ `thread_local` fixes yet:
 
 ```sh
 # Any distribution: unpack anywhere
@@ -77,7 +86,8 @@ wget or curl, and `git lfs` to fetch the sysroot. About 8 GB of disk under
 `tmp/`; roughly 10 minutes with 8 jobs on a current desktop CPU.
 
 ```sh
-sudo apt install build-essential bison flex texinfo file wget xz-utils bzip2 patch zlib1g-dev git-lfs
+sudo apt install build-essential bison flex texinfo file wget xz-utils bzip2 patch zlib1g-dev git-lfs \
+                 libexpat1-dev libncurses-dev python3
 git lfs install
 git clone <this repository> SGI_Toolchain && cd SGI_Toolchain
 git lfs pull                 # files/irix65-dev.tar.xz (the sysroot)
@@ -97,6 +107,7 @@ there yourself to build offline.
 | `PREFIX` | `tmp/install/irix-gcc-16.2.0-n32` | install directory |
 | `WORK` | `tmp` | downloads, sources, build trees |
 | `CONFIG` | `config-irix65-n32.inc` | versions and configure options |
+| `GDB_PYTHON` | `no` | `python3` builds GDB with Python; that GDB then needs the build host's `libpython3` |
 
 Each stage leaves a stamp in `tmp/stamps`; an interrupted `make` continues
 where it stopped. `make clean` removes build trees and stamps, `make
@@ -136,7 +147,9 @@ or copy both libraries from `mips-sgi-irix6n32/lib32/` (n32; `lib/` is o32,
 (`LD_LIBRARYN32_PATH=<dir>` for n32, `LD_LIBRARY_PATH` for o32,
 `LD_LIBRARY64_PATH` for n64), or link with `-Wl,-rpath,<dir on IRIX>`. Do not
 mix in another GCC's `libgcc_s.so.1` (SGUG ships GCC 9's in
-`/usr/sgug/lib32`). Plain C programs need neither library.
+`/usr/sgug/lib32`). A C program needs neither library, unless it links a
+shared library that this GCC built: that one refers to `libgcc_s.so.1`, and
+the program then does too. Linking the library with `-static-libgcc` avoids it.
 
 ### Notes on the target
 
@@ -144,8 +157,9 @@ mix in another GCC's `libgcc_s.so.1` (SGUG ships GCC 9's in
   (R4000 and later). `-mips4` binaries need an R5000/R8000/R10000 or newer;
   they do not run on an R4400 Indy.
 * n64 binaries need a 64-bit IRIX kernel (not the Indy).
-* `-g` produces DWARF 3, which IRIX `dbx` reads. On the host use
-  `gdb-multiarch`.
+* `-g` produces DWARF 3. IRIX's `dbx` 7.3.6 does not read it (it calls the
+  program `*STRIPPED*`); with `-gdwarf-2` it recognises the debug info, but
+  did not find the functions in our test. Use GDB, see [Debugging](#debugging).
 * GCC 15 and later compile C as `-std=gnu23` by default, and in C23 `bool` is a
   keyword: the sysroot's `curses.h` (`typedef char bool;`) then fails to
   compile. Use `-std=gnu17` or `-std=gnu99`. Avoid the strict `-std=c99`/
@@ -173,6 +187,93 @@ mix in another GCC's `libgcc_s.so.1` (SGUG ships GCC 9's in
   `__c99` is defined, as MIPSpro `-c99` does. GCC defines it for `-std=c99`
   and later (including the default) and for C++. o32 has no C99 library
   (IRIX's `/usr/lib` predates it).
+
+* `__thread` and `thread_local` work in programs and shared libraries, in
+  every thread; each access is a call into libgcc (emulated TLS).
+* A program or library may need more than 64 KB of GOT (about 16,000 global
+  symbols): `ld` splits it, one GOT per group of object files. It cannot
+  split a single object, and an LTO link is one. LTO *programs* stay small,
+  because their variables are local to the link. An LTO *shared library*
+  that exports that many symbols fails with `relocation truncated to fit:
+  R_MIPS_GOT_DISP`; add `-mxgot`, or `-flto-partition=balanced` on the link
+  line.
+
+### Debugging
+
+`mips-sgi-irix6n32-gdb` runs on the host and debugs through a GDB stub. It
+was tested with the iris emulator (v2026.12.18 and a build of November 2026),
+whose stub stops the whole machine:
+
+```sh
+iris --config iris.toml --gdb-port 1234     # see below: not the release binary
+mips-sgi-irix6n32-gdb app \
+    -ex 'set architecture mips:isa64' -ex 'set endian big' -ex 'set mips abi n64' \
+    -ex 'set mips mask-address off' -ex 'set remotetimeout 60' \
+    -ex 'target remote 127.0.0.1:1234'
+```
+
+* iris describes its stub in the
+  [GDB stub](https://github.com/techomancer/iris/blob/v2026.12.18/debug.md#gdb-stub)
+  chapter of `debug.md`: these settings, the supported commands, the registers.
+* Breakpoints need an iris built without the `lightning` feature, which the
+  release binaries have. We used `cargo build --profile developer --features
+  developer`.
+* `set mips abi n64` is about the registers, which are 64 bits wide; the
+  debug info of an n32 program is read as n32 all the same.
+* The CPU of a developer build waits after the start, and again after GDB's
+  `detach`, until you send `start` to the monitor (`nc 127.0.0.1 8888`).
+* The stub knows no processes. A breakpoint at an address that another
+  program uses too stops there as well: link the program elsewhere, e.g. with
+  `-Wl,-Ttext-segment=0x28000000`. It shows no threads.
+* This GDB cannot attach to processes on a real machine: we know of no
+  `gdbserver` for IRIX. Use a GDB that runs there, see below.
+* Other GDBs: 14.2 printed complete backtraces of our `-O2` code, 15.1 (the
+  `gdb-multiarch` of Ubuntu 24.04) stopped halfway, and so does an unpatched
+  18.1.
+
+On a real machine, use the GDB 7.6.2 of SGUG-RSE 0.0.7beta (package
+`gdb-7.6.2-8.sgug`), which runs on IRIX. On an O2 (R10000) it printed
+complete backtraces of our programs at `-O0`, `-O2`, `-Os` and with LTO, read
+core files and stopped at C++ exceptions. It lists only the running thread and
+cannot attach to a program with several threads. `tdnf install gdb` installs
+it on the SGI.
+
+**VS Code** can use that GDB through ssh, with Microsoft's C/C++ extension on
+the PC and nothing more on the SGI. In `.vscode/launch.json` (`o2` is the ssh
+host; `program` and `cwd` are paths on the SGI):
+
+```json
+{
+    "version": "0.2.0",
+    "configurations": [{
+        "name": "O2: run app",
+        "type": "cppdbg",
+        "request": "launch",
+        "MIMode": "gdb",
+        "targetArchitecture": "mips",
+        "program": "/usr/tmp/app",
+        "cwd": "/usr/tmp",
+        "pipeTransport": {
+            "pipeProgram": "/usr/bin/ssh",
+            "pipeArgs": ["o2"],
+            "pipeCwd": "${workspaceFolder}",
+            "debuggerPath": "/usr/sgug/bin/gdb"
+        }
+    }]
+}
+```
+
+* Build with `-g -O0`, copy the program to the SGI and press F5. The sources
+  stay on the PC. ssh has to log in without a password. `scp` needs `-O` with
+  the old OpenSSH of IRIX.
+* To attach, use `"request": "attach"` with `"processId": "1234"`. To read a
+  core file, add `"coreDumpPath": "/usr/tmp/core"` to the entry above.
+* `std::string` and `std::vector` appear as their internal members, because
+  this GDB has no pretty-printers. Watch `(char*)s._M_dataplus._M_p` or
+  `v._M_impl._M_start[1]` instead.
+* Tested on an O2 (R10000) with VS Code 1.151 and C/C++ 1.36: breakpoints,
+  also conditional and in a thread, stepping, variables, registers, pause,
+  stop, attach, a crash and a core file.
 
 ### Fast code
 
@@ -261,13 +362,20 @@ with a per-thread `errno`, a PGO profile written at exit into directories
 that libgcov creates, code built with and without branch-likely, 4-byte
 vectors passed by value, C++ exceptions in `-mno-shared` programs with and
 without LTO, callee-saved registers after a caught exception, byte swaps,
-a program linked as one and as two LTO partitions), and compares their
-output with the same sources built for the host or with a fixed answer.
+a program linked as one and as two LTO partitions, programs and libraries
+with more than 64 KB of GOT, thread-local variables in C and C++), and
+compares their output with the same sources built for the host or with a
+fixed answer.
+
+`make check` also runs GDB on the host: `tests/gdb/ministub.py` interprets a
+MIPS program and serves it to GDB, which has to print all of its seven
+frames. `tests/gdb/iris-bt.sh` does the same with a program on IRIX in the
+iris emulator.
 
 ## Repository layout
 
 ```
-build-cross-irix-gcc.sh     the build: sysroot, binutils, GCC
+build-cross-irix-gcc.sh     the build: sysroot, binutils, GCC, GDB
 config-irix65-n32.inc       versions, triplet, configure options
 SHA256SUMS                  checksums of the downloaded sources
 files/irix65-dev.tar.xz     IRIX 6.5 sysroot (git LFS, from pdaxrom/irix-gcc)
@@ -298,6 +406,10 @@ patches/
                             31  unwinder tracks 67 register columns, not 189 (exceptions 1.68x faster)
                             32  inline __builtin_bswap32/64 without wsbh (MIPS I-IV)
                             33  -flto-partition=one by default (no reloads of shared globals in loops)
+                            34  thread_local objects at namespace scope get destroyed (upstream bug)
+                            35  thread_local memory is freed after the C++ destructors
+  gdb-18.1/                 01  accept mips-sgi-irix6 as a remote target
+                            02  callee-saved registers in backtraces (upstream bug since GDB 15)
   sysroot/                  01-02  IRIX headers for GCC: restrict, C99 macros, fenv/complex, _Exit
                             03  signal handlers under C23
   gmp-6.2.1/, isl-0.24/     pdaxrom: build fixes for current host compilers
@@ -305,8 +417,9 @@ scripts/
   check.sh                  host-side tests + IRIX test runner
   package.sh                tarball + .deb into deploy/, relocation test
   env.sh                    installed as <prefix>/env.sh
-tests/                      test programs (C, C++, LTO, PR 78176, compat/)
-doc/                        compiler flag tuning measured on real O2s, with the data
+tests/                      test programs (C, C++, LTO, PR 78176, compat/, gdb/)
+doc/                        compiler flag tuning measured on real O2s, with the data;
+                            analysis of GOT, thread_local and debugger problems
 deploy/                     built packages (git-ignored except README.md)
 Dockerfile                  clean Ubuntu 22.04 build environment (not tested yet)
 ```
@@ -316,5 +429,5 @@ Dockerfile                  clean Ubuntu 22.04 build environment (not tested yet
 * IRIX GCC port: [pdaxrom/irix-gcc](https://github.com/pdaxrom/irix-gcc)
   (GCC patches, IRIX 6.5 sysroot).
 * binutils IRIX fixes: [sgug-rse](https://github.com/sgidevnet/sgug-rse).
-* GCC and binutils: the GNU Project. GPL-3.0-or-later; the IRIX headers and
+* GCC, binutils and GDB: the GNU Project. GPL-3.0-or-later; the IRIX headers and
   libraries in the sysroot are SGI's.

@@ -1,7 +1,7 @@
 # CLAUDE.md — SGI_Toolchain
 
-GCC 16.2.0 + binutils 2.23.2 cross toolchain for IRIX 6.5 (`mips-sgi-irix6n32`)
-with working LTO, built from source and packaged for Linux. README.md is the
+GCC 16.2.0 + binutils 2.23.2 + GDB 18.1 cross toolchain for IRIX 6.5
+(`mips-sgi-irix6n32`) with working LTO, built from source and packaged for Linux. README.md is the
 user documentation; this file is the working notes.
 
 `doc/` (flag tuning) is compiled from measurements made elsewhere: the O2 runs
@@ -30,8 +30,10 @@ make package         # deploy/*.tar.xz, *.deb, SHA256SUMS; re-runs check.sh on t
 make clean           # build trees + stamps (keeps tmp/downloads and tmp/install)
 ```
 
-Stages are stamped in `tmp/stamps` (`sysroot`, `binutils`, `gcc-source`, `gcc`).
-To rebuild GCC after changing a patch: `rm tmp/stamps/gcc-source tmp/stamps/gcc`.
+Stages are stamped in `tmp/stamps` (`sysroot`, `binutils`, `sysroot-crt`,
+`gcc-source`, `gcc`, `gdb`).
+To rebuild GCC after changing a patch: `rm tmp/stamps/gcc-source tmp/stamps/gcc`;
+GDB: `rm tmp/stamps/gdb`.
 
 All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
 
@@ -379,6 +381,70 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
     (2026-12-19). o2r10k comparison: Doom one partition 1.255 vs 1.179
     (MIPS III) and 1.282 vs 1.193 (universal) against GCC 9.2; SGUG
     O32/D 1.125. Logs: `o2_logs/gcc16_irix_compat/ltopart_p33/`.
+* 34–35, `gdb-18.1/` and the `sysroot-crt` stage came from checking claims on
+  forums.irixnet.org (thread 5027: LTO/GOT, TLS and GDB said to be broken on
+  IRIX), 2026-12-24. Guest tests 46/46 in the iris emulator and on o2r10k
+  (2026-12-24); the 12 they added (`got*`, `tls*`, `bt`) still have to run on
+  o2r5k. The 16.2.0-2 toolchain fails `tls-cxx*` on o2r10k too. Logs and the
+  native debugger tests: `o2_logs/gcc16_irix_compat/debug_tls_p35/`.
+  * SGUG-RSE's native GDB 7.6.2 (installed on o2r10k 2026-12-24) debugs our programs on the O2, 16.2.0-2's too: all 7 frames of
+    `bt.c`, core files, `catch throw`. No thread list; attaching to a program
+    with several threads fails ("couldn't save held signals").
+  * `dbx -p PID`, `showthread all` lists all pthreads and their state. `/proc`
+    (`PIOCTHREAD`) sees only those in the kernel, 2 of 5 in a test; the rest
+    are in libpthread's table, described by its exported `__pt_lib_info`
+    (`dbxpcs` contains the name; the struct layout is not known).
+  * VS Code drives the native GDB with cpptools' `pipeTransport` over ssh
+    (README). `tmp/vscode-o2/`: demo project, `tools/dap.py` (runs a
+    launch.json entry through OpenDebugAD7 without VS Code) and `ext/`
+    (extension test that drives a real VS Code under Xvfb).
+  * One access on o2r10k at `-O2`, net of the call: global 15 ns,
+    `pthread_getspecific` 141, `__thread` 236, `thread_local` object 487.
+* `34-thread-local-dtor-no-cxa-atexit.diff` — an upstream bug on every target
+  without `__cxa_atexit` (reproduced on x86 with `-fno-use-cxa-atexit`). For
+  such targets `one_static_initialization_or_destruction` leaves destructors
+  to the file's `_GLOBAL__D_` function, which does nothing for thread-local
+  objects: a `thread_local` at namespace scope was never destroyed. It now
+  registers the destructor as with `__cxa_atexit`; for a TLS object
+  `register_dtor_fn` calls `__cxa_thread_atexit` (libsupc++).
+* `35-emutls-destroy-after-cxx-dtors.diff` — libgcc's emutls and libstdc++'s
+  `__cxa_thread_atexit` each have a pthread key destructor. emutls ran first
+  and freed the objects that the C++ destructors then used (wrong values, or
+  a Bus error). `emutls_destroy` now puts itself off by one destructor round
+  (`skip_destructor_rounds`, the idea of LLVM's emutls).
+  * check.sh: `tests/compat/tls.c` (threads, alignment, a library's variable;
+    n32, o32) and `tls.cpp` (constructors and destructors at namespace,
+    function and class scope). Only `tls-cxx*` fail without the patches, and
+    only the guest can tell for 35.
+* `tests/compat/got.c`, `gotpart.c` — more than 64 KB of GOT, no patch needed:
+  ld's multi-GOT and IRIX rld work together (program and `.so`), so does
+  `-mxgot`. An LTO link is one object for ld, whose GOT cannot be split; a
+  *library* that exports > ~16,000 symbols then fails with "relocation
+  truncated to fit: R_MIPS_GOT_DISP" (patch 33 makes that the default).
+  `-mxgot` or `-flto-partition=balanced` on the link line. An LTO program is
+  not affected.
+* `sysroot-crt` (stage, no patch) — SGI's n32/n64 `crt1.o` and `crtn.o` carry
+  debug info whose abbreviation tables have no terminator. GDB aborted
+  backtraces of `-O0` programs on it ("DW_FORM_strp pointing outside of
+  .debug_str section"). `objcopy --strip-debug` after binutils is built.
+* `patches/gdb-18.1/01-irix6-target.diff` — `configure.tgt` refuses
+  `*-*-irix*` since GDB 7.9. For remote debugging mips-tdep is all it needs.
+* `patches/gdb-18.1/02-mips-unwind-same-value.diff` — upstream bug, GDB 15 and
+  later (14.2 is fine). DWARF registers are cooked pseudo registers on MIPS;
+  one without a CFI rule was read from the CPU instead of the inner frame, so
+  a frame whose CFA is `$fp` (alloca) ended the backtrace once a callee had
+  changed `$fp`. `mips_dwarf2_frame_init_reg` says "same value".
+  * It depends on patch 12 too: pdaxrom's GCC, which records no return
+    column, gets one frame.
+  * check.sh: `tests/gdb/ministub.py` interprets `bt.c` on the host and serves
+    RSP; 7 frames and their arguments at `-O0`, `-O2`, `-Os` and the
+    universal set with LTO.
+  * Always `set mips abi n64`: the iris stub's XML types `pc` as `code_ptr`,
+    which the program's n32 ABI makes 32 bits wide, and GDB then misreads
+    the packet.
+  * GDB's dependencies are linked statically (expat required, ncurses if there
+    is a static one). Python is off, it would tie the package to the host's
+    libpython; `GDB_PYTHON=python3 make` for a local build.
 * `patches/sysroot/` — applied to the staged sysroot by the build script.
   `01` hides `__restrict` macros from GCC; `02` gives GCC builtins for
   `fpclassify`/`isnan`/`isgreater`... (MIPSpro's use `__generic`),
@@ -414,6 +480,17 @@ $SH wait --timeout 900 && $SH mount-shared
 rm -rf share/check && cp -r ../check share/ && $SH --timeout 300 run 'sh /shared/check/run-tests.sh'
 $SH run 'sync; /etc/shutdown -y -g0 -p' # /etc is not in PATH; never kill iris while IRIX runs
 ```
+
+`SGI_Emu/iris` (developer build) and `iris_jit` (release binary) are iris
+v2026.12.18 since 2026-12-24; the builds of 2026-11-08 are beside them as
+`*.2026-11-08`. The new version still reads the old `iris.toml`. Guest tests
+46/46 on both, and on the November developer build.
+
+Live GDB: start `iris --config iris.toml --gdb-port 1234` (only the developer
+build has breakpoints), send `start` to the monitor (`nc 127.0.0.1 8888`), boot
+as above, then `tests/gdb/iris-bt.sh` with `bt.c` linked at
+`-Wl,-Ttext-segment=0x28000000`. With `--gdb-port` iris does not exit after
+IRIX has powered off: wait for "soft power-off" in its log, then stop it.
 
 `tmp/emu/irix-sh.py` is `iris_kulich/tools/irix-sh.py` with the prompt regex
 `[#$]` widened to `[#$>]`. The first headless boot relinks the kernel

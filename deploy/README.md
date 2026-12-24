@@ -9,8 +9,12 @@ the installed toolchain.
 | `irix-gcc-n32_16.2.0-2_amd64.deb` | Debian/Ubuntu package, installs into `/opt/irix-gcc-16.2.0-n32` |
 | `SHA256SUMS` | checksums of both |
 
-Contents: GCC 16.2.0 (C, C++, LTO) and binutils 2.23.2 for
-`mips-sgi-irix6n32`, libstdc++/libgcc_s/libatomic for the n32, o32 and n64 ABIs, and the
+This page describes packages built from the current sources. The published
+16.2.0-2 packages do not have GDB 18.1 yet, nor the fixes for C++
+`thread_local` destructors; both come with the next release.
+
+Contents: GCC 16.2.0 (C, C++, LTO), binutils 2.23.2 and GDB 18.1 (for remote
+targets) for `mips-sgi-irix6n32`, libstdc++/libgcc_s/libatomic for the n32, o32 and n64 ABIs, and the
 IRIX 6.5 headers and libraries in `sysroot/`. The host programs need glibc and
 zlib only (the `.deb` records the exact glibc version).
 
@@ -41,10 +45,18 @@ mips-sgi-irix6n32-gcc -O2 glapp.c -lGL -o glapp                  # -lGL alone, a
 * A dynamically linked C++ program needs `libstdc++.so.6` and
   `libgcc_s.so.1` on IRIX: copy both from `mips-sgi-irix6n32/lib32/` and set
   `LD_LIBRARYN32_PATH`, or link with `-static-libstdc++ -static-libgcc`.
-  Plain C programs need neither.
+  A C program needs neither, unless it links a shared library that this GCC
+  built.
 * `-mips4` code does not run on R4x00 CPUs (Indy R4400); the default `-mips3`
   runs everywhere.
-* `-g` emits DWARF 3 for IRIX `dbx`; on Linux debug with `gdb-multiarch`.
+* `-g` emits DWARF 3, which IRIX `dbx` 7.3.6 does not read. Debug from Linux
+  with `mips-sgi-irix6n32-gdb` and a GDB stub such as the iris emulator's;
+  `set mips abi n64` before `target remote`, because the registers are 64 bits
+  wide.
+* `__thread` and `thread_local` work, in programs and in shared libraries.
+* An LTO *shared library* with more than about 16,000 exported symbols needs
+  `-mxgot` (or `-flto-partition=balanced` on the link line); otherwise the
+  link ends with `relocation truncated to fit: R_MIPS_GOT_DISP`.
 * C defaults to `-std=gnu23`, where `bool` is a keyword and the sysroot's
   `curses.h` fails; use `-std=gnu17` for such code.
   * Signal handlers work under C23: the sysroot declares them `void (*)(int)`
