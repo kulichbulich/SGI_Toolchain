@@ -553,6 +553,37 @@ expect "a namespace-scope thread_local registers its destructor (__cxa_thread_at
              '$CXX' -O2 -xc++ -c - -o '$W/tldtor.o' &&
              '$PREFIX/bin/$T-nm' '$W/tldtor.o' | grep -q ' U __cxa_thread_atexit'"
 
+# --- gdb ----------------------------------------------------------------------------
+# Backtraces through bt.c's frames, from a program that tests/gdb/ministub.py
+# interprets on the host. GDB took callee-saved registers that a frame does not
+# mention from the CPU instead of from the inner frame (patches/gdb-18.1/02),
+# and SGI's crt1.o/crtn.o have broken debug info, which the build removes.
+# The CFI in the program has to be right as well (patch 12).
+echo "gdb:"
+GDB=$PREFIX/bin/$T-gdb
+expect "$T-gdb runs" "$GDB" -batch -nx -ex 'show version'
+crtdbg=$(find "$sysroot/usr/lib32/" "$sysroot/usr/lib64/" \( -name crt1.o -o -name crtn.o \) \
+              -exec "$PREFIX/bin/$T-readelf" -SW {} \; | grep -c '\.debug_')
+expect "crt1.o and crtn.o have no debug info ($crtdbg sections)" test "$crtdbg" = 0
+frames='bt_stop saves_all by_pointer uses_alloca big_frame plain main'
+if command -v python3 >/dev/null; then
+    for f in "-O0" "-O2" "-Os" "-O3 -funroll-loops -mno-shared -flto"; do
+        # shellcheck disable=SC2086
+        "$CC" -g $f "$TESTS/gdb/bt.c" -o "$W/bt" >"$W/bt.log" 2>&1
+        bash "$TESTS/gdb/host-bt.sh" "$GDB" "$W/bt" >"$W/bt$f.txt" 2>&1
+        got=$(sed -n 's/^#[0-9]* *\(0x[0-9a-f]* in \)\{0,1\}\([a-z_]*\) (.*/\2/p' "$W/bt$f.txt" | xargs)
+        expect "$f: the backtrace reaches main ($(echo "$got" | wc -w) of 7 frames)" test "$got" = "$frames"
+        # Frame n has depth 6-n; an optimized program may not know it.
+        wrong=$(sed -n 's/^#\([0-9]*\) .*(depth=\([^)]*\)).*/\1 \2/p' "$W/bt$f.txt" |
+                awk -v o0="$(test "$f" = -O0 && echo 1)" \
+                    '$2 == "<optimized" && !o0 { next } $1 + $2 != 6 { n++ } END { print n + 0 }')
+        expect "$f: the arguments it shows are right ($wrong wrong)" test "$wrong" = 0
+    done
+else
+    echo "  SKIP  backtraces: no python3"
+fi
+build bt.n32 "$CC" -O2 -g "$TESTS/gdb/bt.c"
+
 # --- guest runner -----------------------------------------------------------------
 # Expected output comes from the same sources built for the host.
 host_c=$(gcc -O2 "$TESTS/hello.c" -lm -o "$W/host-c" 2>/dev/null && "$W/host-c")
@@ -633,6 +664,7 @@ t tls.o32             'tls: ok'
 t tls-lib.n32         'tls: ok'
 t tls-cxx.n32         'tls-cxx: ok'
 t tls-cxx-static.n32  'tls-cxx: ok'
+t bt.n32              'bt: ok'
 if [ \$fail = 0 ]; then echo "ALL GUEST TESTS PASSED"; else echo "GUEST TESTS FAILED"; fi
 exit \$fail
 EOF

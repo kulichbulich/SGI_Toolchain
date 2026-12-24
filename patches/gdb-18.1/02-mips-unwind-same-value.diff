@@ -1,0 +1,40 @@
+--- a/gdb/mips-tdep.c	2026-12-24 19:41:17.892939765 +0100
++++ b/gdb/mips-tdep.c	2026-12-24 19:41:17.903084944 +0100
+@@ -8056,6 +8056,29 @@ value_of_mips_user_reg (const frame_info
+   return value_of_register (*reg_p, get_next_frame_sentinel_okay (frame));
+ }
+ 
++/* Initialize the rule for unwinding register REGNUM before the CFI is read.
++
++   The registers that DWARF, the frame unwinders and the user name are the
++   cooked ones: pseudo registers that GDB treats as if they were real.  GCC
++   gives no rule for a callee-saved register that a function does not touch,
++   and the generic code takes such a pseudo register from the current register
++   cache instead of from the next inner frame.  Whatever a callee has saved
++   and overwritten is lost then; a caller that computes its CFA from $fp (one
++   that calls alloca) ends the backtrace.  So say it explicitly.  */
++
++static void
++mips_dwarf2_frame_init_reg (struct gdbarch *gdbarch, int regnum,
++			    struct dwarf2_frame_state_reg *reg,
++			    const frame_info_ptr &this_frame)
++{
++  if (regnum == gdbarch_pc_regnum (gdbarch))
++    reg->how = DWARF2_FRAME_REG_RA;
++  else if (regnum == gdbarch_sp_regnum (gdbarch))
++    reg->how = DWARF2_FRAME_REG_CFA;
++  else if (regnum >= gdbarch_num_regs (gdbarch))
++    reg->how = DWARF2_FRAME_REG_SAME_VALUE;
++}
++
+ static struct gdbarch *
+ mips_gdbarch_init (struct gdbarch_info info, struct gdbarch_list *arches)
+ {
+@@ -8757,6 +8780,7 @@ mips_gdbarch_init (struct gdbarch_info i
+   set_gdbarch_sp_regnum (gdbarch, MIPS_SP_REGNUM + num_regs);
+ 
+   /* Unwind the frame.  */
++  dwarf2_frame_set_init_reg (gdbarch, mips_dwarf2_frame_init_reg);
+   dwarf2_append_unwinders (gdbarch);
+   frame_unwind_append_unwinder (gdbarch, &mips_stub_frame_unwind);
+   frame_unwind_append_unwinder (gdbarch, &mips_insn16_frame_unwind);

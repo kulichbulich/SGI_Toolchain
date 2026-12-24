@@ -33,3 +33,14 @@ GCC_PREREQS="gmp-6.3.0.tar.bz2 mpfr-4.2.2.tar.bz2 mpc-1.3.1.tar.gz isl-0.24.tar.
 # --without-zstd: LTO bytecode is compressed with the bundled zlib, so lto1
 # does not depend on the host's libzstd.
 GCC_CONF_OPTS="--enable-languages=c,c++,lto --enable-lto --enable-multilib --disable-nls --disable-libssp --disable-werror --without-zstd"
+
+# --- gdb ---------------------------------------------------------------------
+# For remote targets: a GDB stub, such as the one of the iris emulator.
+GDB_VERSION=18.1
+GDB_TARBALL=gdb-${GDB_VERSION}.tar.xz
+# Built in-tree and linked statically, like GCC's. A subset of GCC_PREREQS.
+GDB_PREREQS="gmp-6.3.0.tar.bz2 mpfr-4.2.2.tar.bz2"
+# Python would tie the package to the build host's libpython3.x, so it is off;
+# GDB_PYTHON=python3 builds with it (libstdc++ pretty-printers), for local use.
+GDB_PYTHON=${GDB_PYTHON:-no}
+GDB_CONF_OPTS="--disable-sim --disable-gdbserver --disable-inprocess-agent --disable-binutils --disable-ld --disable-gold --disable-gas --disable-gprof --disable-gprofng --disable-nls --disable-werror --disable-source-highlight --without-guile --without-debuginfod --without-babeltrace --without-intel-pt --without-xxhash --without-lzma --without-zstd --without-amd-dbgapi"

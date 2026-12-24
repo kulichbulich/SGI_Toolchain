@@ -1,6 +1,7 @@
 #!/bin/bash
 # build-cross-irix-gcc.sh -- build the IRIX 6.5 cross toolchain on Linux:
-# GNU binutils 2.23.2 + GCC 16.2.0 (C, C++, LTO) for mips-sgi-irix6n32.
+# GNU binutils 2.23.2 + GCC 16.2.0 (C, C++, LTO) + GDB 18.1 for
+# mips-sgi-irix6n32.
 #
 #   bash build-cross-irix-gcc.sh [config.inc]
 #
@@ -87,6 +88,7 @@ download "$GCC_TARBALL" "$GNU_MIRROR/gcc/gcc-$GCC_VERSION/$GCC_TARBALL"
 for f in $GCC_PREREQS; do
     download "$f" "$GCC_INFRA_MIRROR/$f"
 done
+download "$GDB_TARBALL" "$GNU_MIRROR/gdb/$GDB_TARBALL"
 
 # --- 2. sysroot ---------------------------------------------------------------
 if ! stamp_ok sysroot; then
@@ -131,6 +133,17 @@ if ! stamp_ok binutils; then
     stamp binutils
 fi
 
+# SGI's crt1.o and crtn.o carry debug info whose abbreviation tables lack the
+# terminating zero. They end up in every program, and a debugger that reads on
+# past the table reports nonsense: GDB broke off backtraces with "DW_FORM_strp
+# pointing outside of .debug_str section". Nobody debugs them; drop it.
+if ! stamp_ok sysroot-crt; then
+    log "sysroot: strip the debug info of crt1.o and crtn.o"
+    find "$SYSROOT/usr/lib32" "$SYSROOT/usr/lib64" -type f \( -name crt1.o -o -name crtn.o \) \
+        -exec "$PREFIX/bin/$TARGET_TRIPLET-objcopy" --strip-debug {} \;
+    stamp sysroot-crt
+fi
+
 # --- 4. gcc -------------------------------------------------------------------
 GCC_SRC=$SRC/gcc-$GCC_VERSION
 if ! stamp_ok gcc-source; then
@@ -170,7 +183,54 @@ if ! stamp_ok gcc; then
     stamp gcc
 fi
 
-# --- 5. finish ----------------------------------------------------------------
+# --- 5. gdb -------------------------------------------------------------------
+# lib_static <file.a> <header>: the host has this static library
+lib_static() {
+    printf '#include <%s>\nint main (void) { return 0; }\n' "$2" | gcc -E -xc - >/dev/null 2>&1 &&
+        test -f "$(gcc -print-file-name="$1")"
+}
+if ! stamp_ok gdb; then
+    log "gdb $GDB_VERSION"
+    # The iris stub describes its registers in XML, so GDB needs expat.
+    lib_static libexpat.a expat.h || die "gdb needs a static libexpat (Debian/Ubuntu: libexpat1-dev)"
+    rm -rf "$SRC/gdb-$GDB_VERSION" "$BLD/gdb"
+    tar xf "$DL/$GDB_TARBALL" -C "$SRC"
+    for f in $GDB_PREREQS; do
+        tar xf "$DL/$f" -C "$SRC/gdb-$GDB_VERSION"
+        d=${f%.tar.*}
+        mv "$SRC/gdb-$GDB_VERSION/$d" "$SRC/gdb-$GDB_VERSION/${d%%-*}"
+    done
+    (cd "$SRC/gdb-$GDB_VERSION" && apply_patches "$TOP/patches/gdb-$GDB_VERSION")
+    mkdir -p "$BLD/gdb"
+    cd "$BLD/gdb"
+    (
+        # Command line editing and the TUI need curses. Link it statically, or
+        # do without: the package must not depend on the host's libncurses.
+        if lib_static libncursesw.a curses.h && lib_static libtinfo.a term.h; then
+            export ac_cv_search_waddstr="-l:libncursesw.a -l:libtinfo.a"
+            export ac_cv_search_tgetent="-l:libtinfo.a"
+            curses="--with-curses --enable-tui"
+        else
+            echo "warning: no static ncurses (libncurses-dev): gdb without TUI" >&2
+            curses="--without-curses --disable-tui"
+        fi
+        # shellcheck disable=SC2086
+        "$SRC/gdb-$GDB_VERSION/configure" \
+            --prefix="$PREFIX" \
+            --target="$TARGET_TRIPLET" \
+            --with-sysroot="$SYSROOT" \
+            --with-pkgversion="$PKGVERSION" \
+            --with-expat --with-libexpat-type=static \
+            --with-static-standard-libraries \
+            --with-python="$GDB_PYTHON" $curses \
+            $GDB_CONF_OPTS
+        make MAKEINFO=true -j "$JOBS" all-gdb
+        make MAKEINFO=true install-gdb
+    )
+    stamp gdb
+fi
+
+# --- 6. finish ----------------------------------------------------------------
 log "finish"
 # binutils' `make install` does not strip its programs (GCC's install-strip
 # did). Both directories hold only host executables.
@@ -183,6 +243,7 @@ version:   $PKGVERSION
 target:    $TARGET_TRIPLET
 binutils:  $BINUTILS_VERSION
 gcc:       $GCC_VERSION
+gdb:       $GDB_VERSION
 host:      $(uname -m)-linux, $(ldd --version 2>/dev/null | head -1)
 host cc:   $(gcc --version | head -1)
 built:     $(date -u +%Y-%m-%dT%H:%M:%SZ)

@@ -13,6 +13,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential bison flex texinfo file wget ca-certificates \
         xz-utils bzip2 gzip patch zlib1g-dev dpkg-dev \
+        libexpat1-dev libncurses-dev python3-minimal \
     && rm -rf /var/lib/apt/lists/*
 
 CMD ["bash"]

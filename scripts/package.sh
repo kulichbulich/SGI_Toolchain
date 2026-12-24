@@ -105,8 +105,9 @@ Section: devel
 Priority: optional
 Description: GCC $GCC_VERSION cross compiler for SGI IRIX 6.5 (MIPS, N32) with LTO
  Cross toolchain for $TARGET_TRIPLET: GCC $GCC_VERSION (C, C++, LTO with
- linker plugin) and GNU binutils $BINUTILS_VERSION, plus the IRIX 6.5
- headers and libraries (sysroot) for the o32, n32 (default) and n64 ABIs.
+ linker plugin), GNU binutils $BINUTILS_VERSION and GDB $GDB_VERSION for remote
+ targets, plus the IRIX 6.5 headers and libraries (sysroot) for the o32, n32
+ (default) and n64 ABIs.
  .
  Installed into $OPT; /etc/profile.d adds $OPT/bin to PATH.
 EOF

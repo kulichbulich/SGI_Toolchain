@@ -1,0 +1,13 @@
+--- a/gdb/configure.tgt	2026-12-24 19:41:17.893021127 +0100
++++ b/gdb/configure.tgt	2026-12-24 19:41:17.902580177 +0100
+@@ -19,6 +19,10 @@
+ #	in Makefile.in!
+ 
+ case $targ in
++ mips*-*-irix6*)
++    # Debugging a remote IRIX program or an emulated IRIX machine needs only
++    # mips-tdep.o; what was removed is the native and shared-library support.
++    ;;
+  *-*-irix* | \
+  *-*-solaris2.[01] | *-*-solaris2.[2-9]* | *-*-solaris2.10* | \
+  *-*-netbsdpe* | \
