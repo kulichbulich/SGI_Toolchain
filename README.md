@@ -76,21 +76,23 @@ here (the sysroot with two header fixes). What this repository adds:
 
 ## Install a prebuilt package
 
-`deploy/` holds the packages (after `make package`). The published 16.2.0-2
-packages do not have GDB 18.1, the C++ `thread_local` fixes and the two R10000
-fixes (patches 36 and 37) yet:
+`deploy/` holds the packages (after `make package`). 16.2.0-3 is the first release
+with GDB 18.1, the C++ `thread_local` fixes and the two R10000 fixes (patches 36
+and 37). Programs for an R10000 that were built with an older release should be
+built again:
 
 ```sh
-# Any distribution: unpack anywhere
+# x86_64 Linux with glibc 2.38 or newer: unpack anywhere
 tar xJf irix-gcc-16.2.0-n32-linux-x86_64.tar.xz -C ~/opt
 . ~/opt/irix-gcc-16.2.0-n32/env.sh          # puts bin/ on PATH
 
 # Debian / Ubuntu: installs into /opt/irix-gcc-16.2.0-n32
-sudo apt install ./irix-gcc-n32_16.2.0-2_amd64.deb
+sudo apt install ./irix-gcc-n32_16.2.0-3_amd64.deb
 ```
 
-The `.deb` lists the glibc it needs; it is built on Ubuntu 24.04. For older
-distributions build from source, or use the `Dockerfile` (Ubuntu 22.04).
+Both packages are built on Ubuntu 24.04 and need glibc 2.38 or newer
+(`ldd --version`): Ubuntu 24.04, Debian 13, Fedora 39, RHEL 10 and later. On
+older distributions build from source, or use the `Dockerfile` (Ubuntu 22.04).
 
 ## Build from source
 

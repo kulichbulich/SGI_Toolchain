@@ -2,8 +2,8 @@
 
 Found on 2026-12-29 on an O2 with an R10000 (revision 2.7, IRIX 6.5.22m).
 **Status: fixed in this repository** by
-`patches/gcc-16.2.0/36-irix-mult-div-placement.diff` ([the fix](#the-fix)). The
-published packages 16.2.0-2 still have the problem.
+`patches/gcc-16.2.0/36-irix-mult-div-placement.diff` ([the fix](#the-fix)). It
+is in the packages from 16.2.0-3 on; 16.2.0-2 and older still have the problem.
 
 ## Summary
 

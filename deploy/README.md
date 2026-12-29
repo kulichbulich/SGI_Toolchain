@@ -5,13 +5,14 @@ the installed toolchain.
 
 | file | |
 |---|---|
-| `irix-gcc-16.2.0-n32-linux-x86_64.tar.xz` | relocatable tarball, unpack anywhere |
-| `irix-gcc-n32_16.2.0-2_amd64.deb` | Debian/Ubuntu package, installs into `/opt/irix-gcc-16.2.0-n32` |
+| `irix-gcc-16.2.0-n32-linux-x86_64.tar.xz` | relocatable tarball for any distribution with glibc 2.38 or newer |
+| `irix-gcc-n32_16.2.0-3_amd64.deb` | Debian/Ubuntu package, installs into `/opt/irix-gcc-16.2.0-n32` |
 | `SHA256SUMS` | checksums of both |
 
-This page describes packages built from the current sources. The published
-16.2.0-2 packages do not have GDB 18.1 yet, nor the fixes for C++
-`thread_local` destructors; both come with the next release.
+New in 16.2.0-3: GDB 18.1, the fixes for C++ `thread_local` destructors, and two
+fixes for the R10000 (multiplications in delay slots, `ll`/`sc` loops). Programs
+for an R10000 that were built with an older release should be built again, and
+`libstdc++.so.6` and `libgcc_s.so.1` replaced on the IRIX machine.
 
 Contents: GCC 16.2.0 (C, C++, LTO), binutils 2.23.2 and GDB 18.1 (for remote
 targets) for `mips-sgi-irix6n32`, libstdc++/libgcc_s/libatomic for the n32, o32 and n64 ABIs, and the
@@ -28,7 +29,7 @@ tar xJf irix-gcc-16.2.0-n32-linux-x86_64.tar.xz -C ~/opt
 . ~/opt/irix-gcc-16.2.0-n32/env.sh        # bash/zsh: bin/ on PATH, sets IRIX_SYSROOT
 
 # or the .deb (adds /opt/irix-gcc-16.2.0-n32/bin to PATH via /etc/profile.d)
-sudo apt install ./irix-gcc-n32_16.2.0-2_amd64.deb
+sudo apt install ./irix-gcc-n32_16.2.0-3_amd64.deb
 ```
 
 ## Use

@@ -19,7 +19,13 @@ runs of 2026-12-19, confirmed on the R10000 the same day. 16.2.0-2
 (`o2_logs/gcc16_irix_compat/final_cmp/`). `tmp/nonalias/` holds a GCC
 prototype that gets the same code with the parallel link
 (`DECL_NONALIASED` at WPA); the user chose patch 33 instead (2026-12-19),
-so it stays a prototype.
+so it stays a prototype. 16.2.0-3 (2026-12-29) adds patches 34–37 and GDB 18.1;
+its generated code was timed against the one before only for 36 and 37.
+
+For a release: raise `PKG_RELEASE` in the config, move the old install aside,
+remove every stamp but `prefix` (the number is built into gcc, binutils and
+gdb), `make`, `make package`, guest tests from `tmp/check-package`, tag, `gh
+release create` with the notes of the last one as a pattern.
 
 ## Commands
 

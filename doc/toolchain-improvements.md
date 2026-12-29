@@ -7,9 +7,9 @@ claims with tests of this toolchain (GCC 16.2.0, binutils 2.23.2). It explains
 what was broken and how it was fixed, and lists what is still open.
 
 All tests were run on 2026-12-24 on IRIX 6.5.22m, on a real O2 (R10000, 195 MHz)
-and in the iris emulator (Indy, R4400). An O2 with an R5000 has not run the new
-tests yet. The fixes are in this source tree, but the released 16.2.0-2 packages
-do not contain them.
+and in the iris emulator (Indy, R4400). An O2 with an R5000 ran the new tests on
+2026-12-29, all with the right result. The fixes are in the packages from 16.2.0-3
+on; 16.2.0-2 does not contain them.
 
 ## Summary
 
@@ -216,8 +216,8 @@ Ordered by value against effort. "Small" is a test run or a contained change;
 
 | # | Step | Effort | Why |
 | --- | --- | --- | --- |
-| 1 | Run the IRIX tests on an O2 with an R5000 | small | The 12 new test programs have run on an R10000 and an emulated R4400 only. |
-| 2 | Publish a new release | small | The released packages still have the C++ `thread_local` bugs. GDB adds 9 MB to the tarball and 5 MB to the `.deb`. |
+| 1 | Run the IRIX tests on an O2 with an R5000 | done | 2026-12-29: all right, together with patches 36 and 37. |
+| 2 | Publish a new release | done | 16.2.0-3. GDB adds 9 MB to the tarball and 5 MB to the `.deb`. |
 | 3 | Add `gettext-0.22.tar.gz` to the list of source archives | small | GCC's own script downloads it during the build, so a build without network access fails, although the README promises offline builds. |
 | 4 | Report three bugs upstream: patches 34 and 35 to GCC, the register patch to GDB | small | They affect more than IRIX. Check first whether the current development versions still have them. |
 | 5 | Make large LTO libraries link without a flag | medium | The compiler could go back to several units when it builds a shared library. First measure what a single unit gains in libraries; so far it was measured only in programs. |
