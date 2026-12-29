@@ -46,6 +46,18 @@ here (the sysroot with two header fixes). What this repository adds:
   libgcc emulates it. C was fine; in C++ the destructors of namespace-scope
   `thread_local` objects never ran, and those of function-scope ones ran on
   memory that was already freed (`34-…`, `35-…`).
+* **Safe multiplications on the R10000.** IRIX works around an erratum of the
+  R10000 in its interrupt handler. If a `mult` or `div` is in a delay slot,
+  that code can send the program to a wrong place. GCC puts them there, so a
+  program could get a wrong result now and then. This GCC does not, like
+  MIPSpro (`36-irix-mult-div-placement.diff`). Details:
+  [doc/toolchain-error.md](doc/toolchain-error.md).
+* **Safe atomic operations on the R10000.** Before revision 3.0 its `ll`/`sc`
+  loops need a branch-likely instruction, as in IRIX's libc and libpthread.
+  GCC has `-mfix-r10000` for that, but used it only with `-march=r10000`. Here
+  it is always on, also in libstdc++ (`37-irix-fix-r10000-default.diff`).
+  An atomic operation takes up to 34 ns longer on a 195 MHz R10000; ordinary
+  C++ programs run at the same speed. `-mno-fix-r10000` turns it off.
 * **A GDB that prints whole backtraces.** GDB removed the IRIX target
   in version 7.9 and, since version 15, loses callee-saved registers on MIPS
   (`patches/gdb-18.1/`). See [Debugging](#debugging).
@@ -65,7 +77,8 @@ here (the sysroot with two header fixes). What this repository adds:
 ## Install a prebuilt package
 
 `deploy/` holds the packages (after `make package`). The published 16.2.0-2
-packages do not have GDB 18.1 and the C++ `thread_local` fixes yet:
+packages do not have GDB 18.1, the C++ `thread_local` fixes and the two R10000
+fixes (patches 36 and 37) yet:
 
 ```sh
 # Any distribution: unpack anywhere
@@ -300,7 +313,8 @@ When optimizing for speed, this GCC emits no branch-likely instructions
 each one taken and mispredicts every one that is not; without them the
 SGUG-RSE packages ran 1–3 % faster on the R10000 and the same on the R5000.
 `-mbranch-likely` brings them back, and `-Os` keeps them where the tuning
-allows. The R4000/R4400 has not been timed; in an emulator count, the code
+allows. The loops of atomic operations always use them, also with
+`-mno-branch-likely`, because an early R10000 needs them there (`37-…`). The R4000/R4400 has not been timed; in an emulator count, the code
 without them executes 0.5–0.8 % more instructions.
 
 LTO links the whole program as one partition: `-flto-partition=one` is the
@@ -364,7 +378,9 @@ that libgcov creates, code built with and without branch-likely, 4-byte
 vectors passed by value, C++ exceptions in `-mno-shared` programs with and
 without LTO, callee-saved registers after a caught exception, byte swaps,
 a program linked as one and as two LTO partitions, programs and libraries
-with more than 64 KB of GOT, thread-local variables in C and C++), and
+with more than 64 KB of GOT, thread-local variables in C and C++, a loop that
+goes wrong on an R10000 if GCC puts its multiplications into delay slots, and
+atomic operations), and
 compares their output with the same sources built for the host or with a
 fixed answer.
 
@@ -409,6 +425,8 @@ patches/
                             33  -flto-partition=one by default (no reloads of shared globals in loops)
                             34  thread_local objects at namespace scope get destroyed (upstream bug)
                             35  thread_local memory is freed after the C++ destructors
+                            36  no mult/div in delay slots or before labels (R10000 erratum)
+                            37  -mfix-r10000 by default (ll/sc loops of early R10000s)
   gdb-18.1/                 01  accept mips-sgi-irix6 as a remote target
                             02  callee-saved registers in backtraces (upstream bug since GDB 15)
   sysroot/                  01-02  IRIX headers for GCC: restrict, C99 macros, fenv/complex, _Exit

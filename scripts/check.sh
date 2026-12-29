@@ -327,8 +327,9 @@ expect "libgcov locks .gcda files (fcntl)" \
 # objects go to $M4.
 echo "branch-likely (patch 28):"
 BLRE='[[:space:]](beql|bnel|blezl|bgtzl|bltzl|bgezl|beqzl|bnezl|bc1tl|bc1fl)[[:space:]]'
-nbl() {     # nbl <file>: number of branch-likely instructions in its code
-    "$PREFIX/bin/$T-objdump" -d "$1" 2>/dev/null | grep -cE "$BLRE"
+nbl() {     # nbl <file>: branch-likely instructions in its code, without those of patch 37
+    "$PREFIX/bin/$T-objdump" -d "$1" 2>/dev/null |
+        awk -v re="$BLRE" '$0 ~ re && !sc { n++ } NF { sc = /[[:space:]]scd?[[:space:]]/ } END { print n + 0 }'
 }
 # bl <name> <flags...>: branch-likely count of branchlikely.c, or "error"
 bl() {
@@ -359,9 +360,9 @@ expect "-mbranch-likely still enables them ($n)" test "$n" -gt 0
 n=$(bl bl-os.o -Os -mtune=r5000)
 expect "-Os -mtune=r5000 keeps them, an annulled slot saves a nop ($n)" test "$n" -gt 0
 n=$(nbl "$libgcc")
-expect "libgcc (n32) has no branch-likely ($n)" test "$n" = 0
+expect "libgcc (n32) has no branch-likely outside ll/sc loops ($n)" test "$n" = 0
 n=$(nbl "$("$CC" -print-file-name=libstdc++.so)")
-expect "libstdc++.so (n32) has no branch-likely ($n)" test "$n" = 0
+expect "libstdc++.so (n32) has none either ($n)" test "$n" = 0
 build branchlikely.n32 "$CC" -O2 "$CT/branchlikely.c"
 build branchlikely-on.n32 "$CC" -O2 -mbranch-likely "$CT/branchlikely.c"
 
@@ -448,6 +449,77 @@ for f in "-O2" "-O2 -mabi=32" "-O2 -mabi=64" "-Os" \
 done
 build bswap.n32 "$CC" -O2 "$CT/bswap.c"
 build bswap.o32 "$CC" -mabi=32 -O2 "$CT/bswap.c"
+
+# --- multiplications and divisions (patch 36) ---------------------------------------
+# On an R10000 the IRIX kernel can run a branch that the program never reached
+# if a mult or div is in its delay slot.  MIPSpro's assembler has two rules
+# against it: no mult/div in a delay slot, and none as the last instruction of a
+# basic block.
+echo "mult/div placement (patch 36):"
+# md <file>: "<mult and div> <in a delay slot> <directly before a jump target>";
+# every section and every member of an archive has addresses of its own
+md() {
+    "$PREFIX/bin/$T-objdump" -dz "$1" 2>/dev/null | awk -F '\t' '
+        function section(   i) {
+            for (i = 1; i <= n; i++)
+                if (op[i] ~ /^d?(mult|div)u?$|^madd$|^mul$/) {
+                    all++
+                    if (i > 1 && op[i - 1] ~ /^(b[^r]|b$|j)/) slot++
+                    if (i < n && addr[i + 1] in target) last++ }
+            n = 0; split ("", target) }
+        /^Disassembly of section/ { section() }
+        NF < 3 { next }
+        { a = $1; sub (/^ +/, "", a); sub (/:.*/, "", a); addr[++n] = a; op[n] = $3
+          sub (/ .*/, "", op[n])
+          if (op[n] ~ /^(b|j)/ && match ($0, /[0-9a-f]+ <[^>]*>$/)) {
+              x = substr ($0, RSTART); sub (/ .*/, "", x); target[x] = 1 } }
+        END { section(); printf "%d %d %d", all, slot, last }'
+}
+for f in "-O1" "-O2" "-O3" "-Os" "-O2 -fno-reorder-blocks" "-O2 -mabi=32" "-O2 -mabi=64" \
+         "-O3 -funroll-loops -march=mips4 -mtune=r5000 -fno-schedule-insns -mno-shared" \
+         "-O2 -march=r10000"; do
+    "$CC" $f -c "$CT/multdiv.c" -o "$M4/multdiv.o" >"$M4/multdiv.log" 2>&1 || rm -f "$M4/multdiv.o"
+    set -- $(md "$M4/multdiv.o")
+    expect "$f: $1 mult/div, $2 in a delay slot, $3 before a jump target" test "$1" -gt 0 -a "$2$3" = 00
+done
+for f in "$libgcc" "$("$CC" -print-file-name=libstdc++.so)"; do
+    set -- $(md "$f") "$(basename "$f")"
+    expect "$4 (n32): $1 mult/div, $2 in a delay slot, $3 before a jump target" test "$1" -gt 0 -a "$2$3" = 00
+done
+# These flags gave the code that loses counts on an R10000.
+build multdiv.n32 "$CC" -O2 -fno-reorder-blocks "$CT/multdiv.c"
+
+# --- ll/sc loops (patch 37) ---------------------------------------------------------
+# R10000 before revision 3.0: an ll/sc loop is only safe with a branch-likely after
+# the sc.  -mfix-r10000 is the default for every -march, also with
+# -mno-branch-likely.
+echo "ll/sc loops (patch 37):"
+# llsc <file>: "<number of sc and scd> <those not followed by a branch-likely>"
+llsc() {
+    "$PREFIX/bin/$T-objdump" -dz "$1" 2>/dev/null | awk '
+        /:\t/ { if (sc && !/[[:space:]]b(eq|ne)z?l[[:space:]]/) bad++
+                sc = /[[:space:]]scd?[[:space:]]/; if (sc) n++ }
+        END { printf "%d %d", n, bad }'
+}
+for f in "-O2" "-Os" "-O2 -mno-branch-likely" "-O2 -mabi=64" \
+         "-O3 -funroll-loops -march=mips4 -mtune=r5000 -fno-schedule-insns -mno-shared" \
+         "-O2 -march=r10000 -mno-branch-likely"; do
+    "$CXX" $f -c "$CT/atomic.cpp" -o "$M4/atomic.o" >"$M4/atomic.log" 2>&1 || rm -f "$M4/atomic.o"
+    set -- $(llsc "$M4/atomic.o")
+    expect "$f: $1 sc, $2 without a branch-likely" test "$1" -gt 0 -a "$2" = 0
+done
+printf 'int v;\nint add (int x) { return __sync_fetch_and_add (&v, x); }\n' > "$W/sync.c"
+"$CC" -O2 -mabi=32 -c "$W/sync.c" -o "$W/sync-o32.o" 2>/dev/null
+expect "o32 (MIPS II): branch-likely" test "$(llsc "$W/sync-o32.o")" = "1 0"
+"$CC" -O2 -mno-fix-r10000 -c "$W/sync.c" -o "$W/sync-no.o" 2>/dev/null
+expect "-mno-fix-r10000: a plain branch" test "$(llsc "$W/sync-no.o")" = "1 1"
+expect "-mips1 has no ll/sc and still compiles" "$CC" -O2 -mabi=32 -mips1 -c "$W/sync.c" -o "$W/sync-1.o"
+for f in libstdc++.so libatomic.a; do
+    set -- $(llsc "$("$CC" -print-file-name=$f)")
+    expect "$f (n32): $1 sc, $2 without a branch-likely" test "$1" -gt 0 -a "$2" = 0
+done
+build atomic.n32 "$CXX" -O2 "$CT/atomic.cpp" -pthread
+build atomic-static.n32 "$CXX" -O3 -mno-branch-likely -static-libstdc++ -static-libgcc "$CT/atomic.cpp" -pthread
 
 # --- LTO partitions (patch 33) ------------------------------------------------------
 # One LTO partition is the IRIX default.  With balanced partitions a variable
@@ -651,6 +723,9 @@ t eh-regs.n32         'eh regs: ok'
 t eh-regs-static.n32  'eh regs: ok'
 t bswap.n32           'bswap: ok'
 t bswap.o32           'bswap: ok'
+t multdiv.n32         'multdiv: ok'
+t atomic.n32          'atomic: ok'
+t atomic-static.n32   'atomic: ok'
 t ltopart.n32         '$host_ltopart'
 t ltopart-bal.n32     '$host_ltopart'
 t got.n32             'got: ok'

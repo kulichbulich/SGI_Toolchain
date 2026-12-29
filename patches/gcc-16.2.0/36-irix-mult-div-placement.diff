@@ -1,0 +1,118 @@
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -174,6 +174,33 @@
+    themselves.  */
+ #define SUBTARGET_BRANCHLIKELY_TUNE_FLAGS PTF_AVOID_BRANCHLIKELY_SPEED
+ 
++/* Keep multiplications and divisions out of delay slots and away from
++   labels.
++
++   The R10000 has an erratum with mfhi and mflo after an interrupt.  IRIX
++   works around it when the interrupt arrives (init_mfhi_war and intrnorm in
++   the kernel): if the instruction before the interrupted one is a mult or
++   div and LO holds its result, the kernel moves the return address back, so
++   that the instruction is executed again; and if it is in a delay slot,
++   back to the branch.  But the program may have jumped to the interrupted
++   instruction, after the same multiplication somewhere else.  Then the
++   kernel executes a branch that the program never came to, and the program
++   goes on at a wrong place.  If there is only a mult before the label, a
++   wrong HI is possible.
++
++   reorg makes this easy, because it copies one mult into the delay slots
++   of several branches.  A textured triangle of SDL's software renderer got
++   a wrong pixel in one of five drawings on an R10000 O2.
++
++   MIPSpro's assembler has the same two rules: "shouldn't put mult/div in
++   branch delay slot (R10K bug)" and "shouldn't have mult/div as last
++   instruction in bb (R10K bug)".
++
++   This holds for every -march and -mtune, because MIPS III code runs on
++   the R10000, too.  */
++#undef TARGET_ISOLATE_MULT_DIV
++#define TARGET_ISOLATE_MULT_DIV 1
++
+ /*
+ #undef MACHINE_TYPE
+ #define MACHINE_TYPE "SGI running IRIX 6.x"
+--- a/gcc/config/mips/mips.cc
++++ b/gcc/config/mips/mips.cc
+@@ -19697,6 +19697,30 @@
+   return ds;
+ }
+ 
++/* Put a nop between each multiplication or division and a label directly
++   after it.  See TARGET_ISOLATE_MULT_DIV.
++   Subroutine of mips_reorg_process_insns.  */
++
++static void
++mips_separate_mult_div_from_labels (void)
++{
++  for (rtx_insn *insn = get_insns (); insn; insn = NEXT_INSN (insn))
++    if (NONJUMP_INSN_P (insn)
++	&& USEFUL_INSN_P (insn)
++	&& GET_CODE (PATTERN (insn)) != SEQUENCE
++	&& recog_memoized (insn) >= 0
++	&& get_attr_hilo_result (insn) == HILO_RESULT_YES)
++      {
++	rtx_insn *next = NEXT_INSN (insn);
++	while (next
++	       && (NOTE_P (next)
++		   || (INSN_P (next) && !USEFUL_INSN_P (next))))
++	  next = NEXT_INSN (next);
++	if (next && LABEL_P (next))
++	  emit_insn_after (gen_nop (), insn);
++      }
++}
++
+ /* Go through the instruction stream and insert nops where necessary.
+    Also delete any high-part relocations whose partnering low parts
+    are now all dead.  See if the whole function can then be put into
+@@ -19713,6 +19737,9 @@
+   /* Force all instructions to be split into their final form.  */
+   split_all_insns_noflow ();
+ 
++  if (TARGET_ISOLATE_MULT_DIV && !TARGET_MIPS16)
++    mips_separate_mult_div_from_labels ();
++
+   /* Recalculate instruction lengths without taking nops into account.  */
+   cfun->machine->ignore_hazard_length_p = true;
+   shorten_branches (get_insns ());
+--- a/gcc/config/mips/mips.h
++++ b/gcc/config/mips/mips.h
+@@ -1390,6 +1390,11 @@
+ 				 || TARGET_MIPS5900			\
+ 				 || TARGET_LOONGSON_2EF)
+ 
++/* True if multiplications and divisions that write HI and LO must be neither
++   in a delay slot nor directly before a label.  A subtarget can override
++   this.  */
++#define TARGET_ISOLATE_MULT_DIV 0
++
+ /* ISA includes synci, jr.hb and jalr.hb.  */
+ #define ISA_HAS_SYNCI (mips_isa_rev >= 2 && !TARGET_MIPS16)
+ 
+--- a/gcc/config/mips/mips.md
++++ b/gcc/config/mips/mips.md
+@@ -781,11 +781,20 @@
+ 	 (const_string "hilo")]
+ 	(const_string "none")))
+ 
+-;; Can the instruction be put into a delay slot?
++;; True for a multiplication or division that leaves its result in HI and LO.
++(define_attr "hilo_result" "no,yes"
++  (if_then_else (eq_attr "type" "imul,imul3,imadd,idiv")
++		(const_string "yes")
++		(const_string "no")))
++
++;; Can the instruction be put into a delay slot?  See mips.h for
++;; TARGET_ISOLATE_MULT_DIV.
+ (define_attr "can_delay" "no,yes"
+   (if_then_else (and (eq_attr "type" "!branch,call,jump,simd_branch")
+ 		     (eq_attr "hazard" "none")
+-		     (match_test "get_attr_insn_count (insn) == 1"))
++		     (match_test "get_attr_insn_count (insn) == 1")
++		     (not (and (match_test "TARGET_ISOLATE_MULT_DIV")
++			       (eq_attr "hilo_result" "yes"))))
+ 		(const_string "yes")
+ 		(const_string "no")))
+ 

@@ -1,0 +1,67 @@
+--- a/gcc/config/mips/iris6.h
++++ b/gcc/config/mips/iris6.h
+@@ -170,10 +170,18 @@
+    (PTF_AVOID_BRANCHLIKELY_SPEED): no branch-likely when optimizing for
+    speed.  -Os keeps them where the tuning allows (an annulled slot saves a
+    nop), and an explicit -mbranch-likely still enables them.  -mfix-r10000
+-   (implied by -march=r10000) is unaffected: its ll/sc loops emit beqzl
+-   themselves.  */
++   (see below) is unaffected: its ll/sc loops emit beqzl themselves.  */
+ #define SUBTARGET_BRANCHLIKELY_TUNE_FLAGS PTF_AVOID_BRANCHLIKELY_SPEED
+ 
++/* Make -mfix-r10000 the default for every -march, not only for
++   -march=r10000.  On an R10000 before revision 3.0 an ll/sc loop may not be
++   atomic, and before revision 2.7 it may deadlock, unless the branch after
++   the sc is branch-likely.  IRIX's own libc and libpthread have such loops.
++   Programs for MIPS III and MIPS IV and the target libraries run on these
++   processors, too.  -mno-fix-r10000 turns it off.  */
++#undef SUBTARGET_FIX_R10000
++#define SUBTARGET_FIX_R10000 1
++
+ /* Keep multiplications and divisions out of delay slots and away from
+    labels.
+ 
+--- a/gcc/config/mips/mips.cc
++++ b/gcc/config/mips/mips.cc
+@@ -21166,9 +21166,10 @@
+     target_flags |= MASK_FIX_R5900;
+ 
+   /* Default to working around R10000 errata only if the processor
+-     was selected explicitly.  */
++     was selected explicitly, or if the subtarget wants it.  */
+   if ((target_flags_explicit & MASK_FIX_R10000) == 0
+-      && strcmp (mips_arch_info->name, "r10000") == 0)
++      && (strcmp (mips_arch_info->name, "r10000") == 0
++	  || (SUBTARGET_FIX_R10000 && ISA_HAS_BRANCHLIKELY)))
+     target_flags |= MASK_FIX_R10000;
+ 
+   /* Make sure that branch-likely instructions available when using
+@@ -21176,9 +21177,13 @@
+ 
+ 	1. -mno-branch-likely was passed.
+ 	2. The selected ISA does not support branch-likely and
+-	   the command line does not include -mbranch-likely.  */
++	   the command line does not include -mbranch-likely.
++
++     Where the subtarget makes -mfix-r10000 the default, only the ISA
++     counts: -mno-branch-likely then is about all other branches.  */
+   if (TARGET_FIX_R10000
+       && ((target_flags_explicit & MASK_BRANCHLIKELY) == 0
++	  || SUBTARGET_FIX_R10000
+           ? !ISA_HAS_BRANCHLIKELY
+           : !TARGET_BRANCHLIKELY))
+     sorry ("%qs requires branch-likely instructions", "-mfix-r10000");
+--- a/gcc/config/mips/mips.h
++++ b/gcc/config/mips/mips.h
+@@ -1395,6 +1395,11 @@
+    this.  */
+ #define TARGET_ISOLATE_MULT_DIV 0
+ 
++/* True if -mfix-r10000 is the default for every -march that has
++   branch-likely instructions.  The ll/sc loops then use them even with
++   -mno-branch-likely.  A subtarget can override this.  */
++#define SUBTARGET_FIX_R10000 0
++
+ /* ISA includes synci, jr.hb and jalr.hb.  */
+ #define ISA_HAS_SYNCI (mips_isa_rev >= 2 && !TARGET_MIPS16)
+ 

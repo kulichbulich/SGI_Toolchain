@@ -290,7 +290,8 @@ R5000/R10000 Indigo2 has it.
 
 - **`-march=mips4` alone tunes for the R10000.** It produces the same code as
   `-march=r10000`, except that `-march=r10000` also turns on `-mfix-r10000`, an
-  erratum workaround for `ll`/`sc` loops.
+  erratum workaround for `ll`/`sc` loops. SGI_Toolchain turns it on for every
+  `-march` from patch 37 on.
 - **Every `-mtune` value gives different code:** r4000/r4400, r4600, r5400,
   r5500, rm7000, r8000, rm9000, r10000–r16000, sb1, sr71000, octeon,
   loongson2f/3a, and others.

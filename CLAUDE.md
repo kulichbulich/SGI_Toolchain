@@ -384,8 +384,8 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
 * 34–35, `gdb-18.1/` and the `sysroot-crt` stage came from checking claims on
   forums.irixnet.org (thread 5027: LTO/GOT, TLS and GDB said to be broken on
   IRIX), 2026-12-24. Guest tests 46/46 in the iris emulator and on o2r10k
-  (2026-12-24); the 12 they added (`got*`, `tls*`, `bt`) still have to run on
-  o2r5k. The 16.2.0-2 toolchain fails `tls-cxx*` on o2r10k too. Logs and the
+  (2026-12-24), and on o2r5k with patches 36 and 37 (49/49, 2026-12-29).
+  The 16.2.0-2 toolchain fails `tls-cxx*` on o2r10k too. Logs and the
   native debugger tests: `o2_logs/gcc16_irix_compat/debug_tls_p35/`.
   * SGUG-RSE's native GDB 7.6.2 (installed on o2r10k 2026-12-24) debugs our programs on the O2, 16.2.0-2's too: all 7 frames of
     `bt.c`, core files, `catch throw`. No thread list; attaching to a program
@@ -416,6 +416,54 @@ All scratch work goes under `tmp/` (git-ignored), not `/tmp`.
     n32, o32) and `tls.cpp` (constructors and destructors at namespace,
     function and class scope). Only `tls-cxx*` fail without the patches, and
     only the guest can tell for 35.
+* `36-irix-mult-div-placement.diff` — wrong results on the R10000, found with
+  SDL's triangles on o2r10k (2026-12-29). `doc/toolchain-error.md` has the
+  whole story, the proof and the measurements.
+  * IRIX's `init_mfhi_war`/`intrnorm` (R10000 only) looks at the instruction
+    before the interrupted one. If it is a mult/div and LO holds its result,
+    the return address goes back by 4, or by 8 to the branch if it is in a
+    delay slot. If the program had *jumped* there after the same product
+    elsewhere, a branch runs that the program never reached. reorg copies one
+    mult into several delay slots, which makes this pattern.
+  * MIPSpro's assembler has two rules for it (strings in
+    `/usr/lib32/cmplrs/asm`): "shouldn't put mult/div in branch delay slot
+    (R10K bug)" and "shouldn't have mult/div as last instruction in bb (R10K
+    bug)". The patch does the same: `can_delay` is false for `hilo_result`
+    insns, and `mips_separate_mult_div_from_labels` puts a nop before a label.
+    `TARGET_ISOLATE_MULT_DIV` is 1 in `iris6.h`, for every -march, -mtune and
+    ABI, because MIPS III code runs on the R10000 too.
+  * Not covered: `-mdivide-breaks`, whose template puts the `div` into a delay
+    slot itself (the default is `teq`), and hand-written assembly.
+  * check.sh counts both patterns (`md`) in `tests/compat/multdiv.c`, libgcc
+    and libstdc++; `objdump -dz`, because without `-z` it leaves out nops. The
+    guest runs `multdiv.n32`: built with the toolchain before the patch it
+    loses about 2000 counts in 3 s on o2r10k. Other processors always pass.
+  * No measurable cost: SDL, SDL_mixer and mips-pseudo-simd 0.999–1.001 on
+    o2r10k, 1.001 on o2r5k (there with patch 37 too).
+* `37-irix-fix-r10000-default.diff` — `-mfix-r10000` for every `-march`
+  (`SUBTARGET_FIX_R10000` in `iris6.h`). Asked for by the user (2026-12-29).
+  * R10000 before revision 3.0: ll/sc loops may not be atomic, up to 2.6 they may
+    deadlock (GCC manual). o2r10k is 2.7. The way around it is a branch-likely
+    after the sc. IRIX's libc has it after 94 of 96 sc, libpthread after 14 of
+    14; our libstdc++ had it after none of 857. No failure was ever seen; on a
+    uniprocessor O2 there may be none.
+  * Upstream, `-mfix-r10000 -mno-branch-likely` ends with "requires
+    branch-likely instructions". `doc/compiler-tuning.md` recommends
+    `-mno-branch-likely`, so with the default on, the patch asks only whether
+    the ISA has them: the ll/sc loops keep their `beqzl`, the option is about
+    all other branches. MIPS I has no ll/sc and no branch-likely: off there.
+  * `nbl` in check.sh (patch 28) does not count a branch-likely right after an
+    sc; `llsc` counts the sc without one. `tests/compat/atomic.cpp` checks the
+    values of all operations, on the guest too.
+  * On o2r10k (2026-12-29): guest tests 49/49. An atomic operation takes
+    2–34 ns (0–7 cycles) longer: `fetch_add` 97 → 98 ns in MIPS III and
+    95 → 112 in MIPS IV, `compare_exchange` 94 → 124, copying and destroying a
+    `shared_ptr` 213 → 276. Five programs of the C++ suite: 1.000–1.003.
+    SDL 0.985–1.013; SDL_mixer 0.985–1.009 (`perfex`, the same number of
+    instructions per sample).
+  * On o2r5k (the same day): guest tests 49/49. Atomic operations take the same
+    time (`shared_ptr` in MIPS IV +6 ns), SDL and SDL_mixer 0.946–1.008, the
+    C++ suite 0.997–1.002 except `abst`, which varies by 12 % between rounds.
 * `tests/compat/got.c`, `gotpart.c` — more than 64 KB of GOT, no patch needed:
   ld's multi-GOT and IRIX rld work together (program and `.so`), so does
   `-mxgot`. An LTO link is one object for ld, whose GOT cannot be split; a
